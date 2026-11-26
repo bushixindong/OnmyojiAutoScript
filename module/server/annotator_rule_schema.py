@@ -8,7 +8,7 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
     {
         "image": {
             "type": "image",
-            "label": "RuleImage",
+            "label": "RuleImage（图片匹配）",
             "capabilities": {
                 "supports_test": True,
                 "supports_crop": True,
@@ -16,24 +16,24 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
                 "shared_roi_back": False,
             },
             "fields": [
-                {"key": "itemName", "label": "itemName", "control": "text", "default": "new"},
+                {"key": "itemName", "label": "itemName（规则名）", "control": "text", "default": "new"},
                 {
                     "key": "imageName",
-                    "label": "imageName",
+                    "label": "imageName（图片文件名）",
                     "control": "text",
                     "default": "",
                     "auto_from_item_name": True,
                 },
                 {
                     "key": "method",
-                    "label": "method",
+                    "label": "method（匹配算法）",
                     "control": "select",
                     "default": "Template matching",
                     "options": ["Template matching", "Multi-scale template matching", "Sift Flann"],
                 },
                 {
                     "key": "threshold",
-                    "label": "threshold",
+                    "label": "threshold（相似度门槛）",
                     "control": "number",
                     "default": 0.8,
                     "step": 0.01,
@@ -41,12 +41,12 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
                     "max": 1,
                     "integer": False,
                 },
-                {"key": "description", "label": "description", "control": "textarea", "default": "", "full": True},
+                {"key": "description", "label": "description（说明）", "control": "textarea", "default": "", "full": True},
             ],
         },
         "ocr": {
             "type": "ocr",
-            "label": "RuleOcr",
+            "label": "RuleOcr（文字识别）",
             "capabilities": {
                 "supports_test": True,
                 "supports_crop": False,
@@ -54,22 +54,22 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
                 "shared_roi_back": False,
             },
             "fields": [
-                {"key": "itemName", "label": "itemName", "control": "text", "default": "new"},
+                {"key": "itemName", "label": "itemName（规则名）", "control": "text", "default": "new"},
                 {
                     "key": "mode",
-                    "label": "mode",
+                    "label": "mode（识别模式）",
                     "control": "select",
                     "default": "Single",
                     "options": ["Single", "Full", "Digit", "DigitCounter", "Duration", "Quantity"],
                 },
-                {"key": "method", "label": "method", "control": "text", "default": "Default"},
-                {"key": "keyword", "label": "keyword", "control": "text", "default": ""},
-                {"key": "description", "label": "description", "control": "textarea", "default": "", "full": True},
+                {"key": "method", "label": "method（识别方式）", "control": "text", "default": "Default"},
+                {"key": "keyword", "label": "keyword（关键词）", "control": "text", "default": ""},
+                {"key": "description", "label": "description（说明）", "control": "textarea", "default": "", "full": True},
             ],
         },
         "click": {
             "type": "click",
-            "label": "RuleClick",
+            "label": "RuleClick（点击坐标）",
             "capabilities": {
                 "supports_test": False,
                 "supports_crop": False,
@@ -77,13 +77,13 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
                 "shared_roi_back": False,
             },
             "fields": [
-                {"key": "itemName", "label": "itemName", "control": "text", "default": "new"},
-                {"key": "description", "label": "description", "control": "textarea", "default": "", "full": True},
+                {"key": "itemName", "label": "itemName（规则名）", "control": "text", "default": "new"},
+                {"key": "description", "label": "description（说明）", "control": "textarea", "default": "", "full": True},
             ],
         },
         "swipe": {
             "type": "swipe",
-            "label": "RuleSwipe",
+            "label": "RuleSwipe（滑动）",
             "capabilities": {
                 "supports_test": False,
                 "supports_crop": False,
@@ -91,20 +91,20 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
                 "shared_roi_back": False,
             },
             "fields": [
-                {"key": "itemName", "label": "itemName", "control": "text", "default": "new"},
+                {"key": "itemName", "label": "itemName（规则名）", "control": "text", "default": "new"},
                 {
                     "key": "mode",
-                    "label": "mode",
+                    "label": "mode（滑动方式）",
                     "control": "select",
                     "default": "default",
                     "options": ["default", "vector"],
                 },
-                {"key": "description", "label": "description", "control": "textarea", "default": "", "full": True},
+                {"key": "description", "label": "description（说明）", "control": "textarea", "default": "", "full": True},
             ],
         },
         "long_click": {
             "type": "long_click",
-            "label": "RuleLongClick",
+            "label": "RuleLongClick（长按）",
             "capabilities": {
                 "supports_test": False,
                 "supports_crop": False,
@@ -112,22 +112,22 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
                 "shared_roi_back": False,
             },
             "fields": [
-                {"key": "itemName", "label": "itemName", "control": "text", "default": "new"},
+                {"key": "itemName", "label": "itemName（规则名）", "control": "text", "default": "new"},
                 {
                     "key": "duration",
-                    "label": "duration(ms)",
+                    "label": "duration（长按毫秒）",
                     "control": "number",
                     "default": 1000,
                     "min": 1,
                     "step": 1,
                     "integer": True,
                 },
-                {"key": "description", "label": "description", "control": "textarea", "default": "", "full": True},
+                {"key": "description", "label": "description（说明）", "control": "textarea", "default": "", "full": True},
             ],
         },
         "list": {
             "type": "list",
-            "label": "RuleList",
+            "label": "RuleList（列表）",
             "capabilities": {
                 "supports_test": True,
                 "supports_crop": True,
@@ -135,25 +135,25 @@ RULE_TYPE_SCHEMAS: OrderedDict[str, dict[str, Any]] = OrderedDict(
                 "shared_roi_back": True,
             },
             "fields": [
-                {"key": "itemName", "label": "itemName", "control": "text", "default": "new"},
+                {"key": "itemName", "label": "itemName（规则名）", "control": "text", "default": "new"},
             ],
             "meta_fields": [
-                {"key": "name", "label": "list.name", "control": "text", "default": "list_name"},
+                {"key": "name", "label": "list.name（列表名）", "control": "text", "default": "list_name"},
                 {
                     "key": "direction",
-                    "label": "list.direction",
+                    "label": "list.direction（排列方向）",
                     "control": "select",
                     "default": "vertical",
                     "options": ["vertical", "horizontal"],
                 },
                 {
                     "key": "type",
-                    "label": "list.type",
+                    "label": "list.type（识别方式）",
                     "control": "select",
                     "default": "image",
                     "options": ["image", "ocr"],
                 },
-                {"key": "description", "label": "list.description", "control": "text", "default": ""},
+                {"key": "description", "label": "list.description（说明）", "control": "text", "default": ""},
             ],
         },
     }
