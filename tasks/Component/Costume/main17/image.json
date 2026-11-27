@@ -29,10 +29,10 @@
   {
     "itemName": "main_goto_town_17",
     "imageName": "main17_main_goto_town_17.png",
-    "roiFront": "1010,342,28,43",
+    "roiFront": "1001,339,46,52",
     "roiBack": "936,292,179,150",
     "method": "Template matching",
-    "threshold": 0.6,
+    "threshold": 0.7,
     "description": "町中"
   },
   {
