@@ -32,7 +32,7 @@
     "roiFront": "1010,342,28,43",
     "roiBack": "936,292,179,150",
     "method": "Template matching",
-    "threshold": 0.8,
+    "threshold": 0.6,
     "description": "町中"
   },
   {
