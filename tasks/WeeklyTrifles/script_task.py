@@ -40,15 +40,15 @@ class ScriptTask(GameUi, WeeklyTriflesAssets):
         raise TaskEnd('WeeklyTrifles')
 
     def _recover_from_external_share(self) -> bool:
-        """真机安装微信时，点分享会切到微信导致游戏退后台；主动拉回前台避免触发 Restart 登录卡死。"""
+        """真机安装微信时，点分享会切到微信导致游戏退后台；等微信完成交接后再拉回前台，避免漏奖或触发 Restart。"""
         if not hasattr(self.device, 'app_is_running') or self.device.app_is_running():
             return False
-        logger.info('External share app opened, returning to game')
-        sleep(1.0)
+        logger.info('External share app opened, waiting before returning to game')
+        sleep(3.5)
         self.device.app_start()
         if hasattr(self.device, 'wait_app_start_ready'):
             self.device.wait_app_start_ready(timeout=10)
-        sleep(1.0)
+        sleep(1.5)
         return True
 
     def click_share(self, wechat) -> bool:
@@ -168,7 +168,7 @@ class ScriptTask(GameUi, WeeklyTriflesAssets):
             self.goto_page(page_main)
             return
         logger.info('Click share')
-        get_timer = Timer(3)
+        get_timer = Timer(6)
         get_timer.start()
         while 1:
             self.screenshot()
@@ -229,15 +229,18 @@ class ScriptTask(GameUi, WeeklyTriflesAssets):
         self.goto_page(page_secret_zones)
         # 一路进去
         valid = False
+        enter_timer = Timer(6).start()
         while 1:
             self.screenshot()
             if self.appear(self.I_WT_SE_WECHAT):
                 self.wait_until_stable(self.I_WT_SE_WECHAT, skip_first_screenshot=True)
                 break
             if self.appear_then_click(self.I_WT_ENTER_SE, interval=1):
+                enter_timer.reset()
                 continue
             if self.appear_then_click(self.I_WT_SE_SHARE, interval=5):
                 valid = True
+                enter_timer.reset()
                 continue
             if self.appear(self.I_WT_SE_RANK) and (not valid):
                 # 如果出现排名但是没有出现分享，那就是还没打，退出
@@ -245,6 +248,11 @@ class ScriptTask(GameUi, WeeklyTriflesAssets):
                 if self.appear(self.I_WT_SE_SHARE):
                     continue
                 logger.warning('This week has not been obtained')
+                self.goto_page(page_main)
+                return
+            if enter_timer.reached():
+                logger.warning('No secret share button found within timeout, skip')
+                self.appear_then_click(self.I_UI_BACK_RED, interval=0.8)
                 self.goto_page(page_main)
                 return
         logger.info('Enter secret')
