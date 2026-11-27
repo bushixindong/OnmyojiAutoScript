@@ -69,6 +69,8 @@ class MoonSea(BaseMoonSea):
 
     def run_on_ms_prepare(self):
         """进入月之海主界面前的准备界面"""
+        if self.click_ui_confirm(interval=1.5):
+            return
         if self.appear_then_click(self.I_MSTART_CONFIRM, interval=1.5) or \
                 self.appear_then_click(self.I_MSTART_CONFIRM2, interval=1.5):
             return

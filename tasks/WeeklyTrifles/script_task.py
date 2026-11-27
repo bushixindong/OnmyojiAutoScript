@@ -39,6 +39,18 @@ class ScriptTask(GameUi, WeeklyTriflesAssets):
         self.set_next_run(task='WeeklyTrifles', success=True, finish=True)
         raise TaskEnd('WeeklyTrifles')
 
+    def _recover_from_external_share(self) -> bool:
+        """真机安装微信时，点分享会切到微信导致游戏退后台；主动拉回前台避免触发 Restart 登录卡死。"""
+        if not hasattr(self.device, 'app_is_running') or self.device.app_is_running():
+            return False
+        logger.info('External share app opened, returning to game')
+        sleep(1.0)
+        self.device.app_start()
+        if hasattr(self.device, 'wait_app_start_ready'):
+            self.device.wait_app_start_ready(timeout=10)
+        sleep(1.0)
+        return True
+
     def click_share(self, wechat) -> bool:
         """
         点击分享
@@ -49,9 +61,14 @@ class ScriptTask(GameUi, WeeklyTriflesAssets):
         # self.ui_click(wechat, self.I_WT_QR_CODE)
         while 1:
             self.screenshot()
+            if self._recover_from_external_share():
+                break
             if self.appear(self.I_WT_QR_CODE):
                 break
             if self.appear_then_click(wechat, interval=2.5):
+                sleep(0.8)
+                if self._recover_from_external_share():
+                    break
                 continue
         logger.info('Click share')
         get_timer = Timer(7)
@@ -131,9 +148,21 @@ class ScriptTask(GameUi, WeeklyTriflesAssets):
         logger.hr('Share collect')
         self.goto_page(page_shikigami_share)
         # 点击分享
-        appeared = self.ui_click_until_appear_or_timeout(
-            self.I_WT_COLLECT_WECHAT, self.I_WT_COLLECT_QR_CODE, 1.2, 5
-        )
+        share_timer = Timer(5).start()
+        appeared = False
+        while not share_timer.reached():
+            self.screenshot()
+            if self._recover_from_external_share():
+                appeared = True
+                break
+            if self.appear(self.I_WT_COLLECT_QR_CODE):
+                appeared = True
+                break
+            if self.appear_then_click(self.I_WT_COLLECT_WECHAT, interval=1.2):
+                sleep(0.8)
+                if self._recover_from_external_share():
+                    appeared = True
+                    break
         if not appeared:
             logger.info('Not appear qr code, maybe already shared, skip')
             self.goto_page(page_main)
