@@ -137,7 +137,7 @@
   {
     "itemName": "check_onmyodo",
     "imageName": "page_check_onmyodo.png",
-    "roiFront": "1166,117,84,547",
+    "roiFront": "1174,126,70,444",
     "roiBack": "1166,117,84,547",
     "method": "Template matching",
     "threshold": 0.8,
