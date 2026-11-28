@@ -576,7 +576,7 @@ mode_3策略是刷到五个契灵后开始结契，选择高级、中级盘来�
 	<message><source>Three Refresh</source><translation>每三次就刷新</translation></message>
 	<message><source>Number Base</source><translation>突破卷数量大于等于 X 时才会挑战</translation></message>
 	<message><source>number_attack_help</source><translation>默认30，可选范围[1~30]，没有挑战卷自动退出任务（标记为成功）</translation></message>
-	<message><source>exit_four_help</source><translation>为了支持打九退四，保证稳定57级</translation></message>	
+	<message><source>exit_four_help</source><translation>打九退四保级（同勋章目标随机挑战，打到最后一个可挑战目标时先退4次再打赢）</translation></message>	
 	<message><source>order_attack_help</source><translation>使用过滤器，保持默认即可</translation></message>
 	<message><source>when_attack_fail_help</source><translation>Exit：直接退出任务，标记为失败
 Continue：挑战其他的直至没有可挑战的才刷新

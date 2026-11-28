@@ -1029,6 +1029,9 @@ class GeneralBattle(GeneralBuff, GeneralBattleAssets):
                 return
             self.screenshot()
 
+            if self.appear(self.I_BATTLE_INFO):
+                logger.info("Battle already started, abort switch preset to avoid toggling auto mode")
+                return
             if self.appear(self.I_PRESET_ENSURE):
                 break
             if self.appear(self.I_PRESENT_LESS_THAN_5):

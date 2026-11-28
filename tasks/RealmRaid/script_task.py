@@ -1,6 +1,7 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
+import random
 import time
 import re
 from cached_property import cached_property
@@ -27,6 +28,7 @@ from module.atom.click import RuleClick
 class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
     medal_grid: ImageGrid = None
     init_tickets: int = -1
+    _remaining_targets: int = 0
 
     def _handle_result(self, context: BattleContext, config: GeneralBattleConfig) -> BattleAction:
         if config.quick_exit:
@@ -102,30 +104,29 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
                     logger.info('No one can attack, break')
                     success = False
                     break
-            # 判断是不是左上角第一个
+            # 判断是不是九宫格最后一个剩余目标（卡级/降级先退4次再打）
             lock_before = con.general_battle_config.lock_team_enable
-            handled_first_target = False
-            if index == 1:
-                logger.info('Now is the first one')
-                if con.raid_config.exit_four:
-                    logger.info('Exit four enable')
-                    if not self.fire(index):
-                        # 没有成功进入战斗则重新检查票数和其他条件
-                        continue
-                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
-                    self.fire_again()
-                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
-                    self.fire_again()
-                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
-                    self.fire_again()
-                    self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
-                    self.fire_again()
-                    last_battle = self.run_general_battle(con.general_battle_config)
-                    handled_first_target = True
+            handled_exit_four = False
+            if self._remaining_targets == 1 and con.raid_config.exit_four:
+                logger.info('Now is the last target in grid')
+                logger.info('Exit four enable')
+                if not self.fire(index):
+                    # 没有成功进入战斗则重新检查票数和其他条件
+                    continue
+                self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
+                self.fire_again()
+                self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
+                self.fire_again()
+                self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
+                self.fire_again()
+                self.run_general_battle(config=self.build_quick_exit_config(con.general_battle_config))
+                self.fire_again()
+                last_battle = self.run_general_battle(con.general_battle_config)
+                handled_exit_four = True
             elif self.check_medal_is_frog(frog, medal, index):
                 # 如果挑战的这只是呱太的话，就要把锁定改为不锁定
                 con.general_battle_config.lock_team_enable = False
-            if not handled_first_target:
+            if not handled_exit_four:
                 if not self.fire(index):
                     # 没有成功进入战斗则重新检查票数和其他条件
                     continue
@@ -333,6 +334,7 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
         if screenshot:
             self.screenshot()
         image = self.device.image
+        masked = False
         # https://github.com/runhey/OnmyojiAutoScript/issues/71
         # 如果开始失败后继挑战剩下的
         if self.config.realm_raid.raid_config.when_attack_fail == WhenAttackFail.CONTINUE:
@@ -340,19 +342,39 @@ class ScriptTask(GeneralBattle, GameUi, SwitchSoul, RealmRaidAssets):
                 self.false_image.roi_back = roi
                 if not self.appear(self.false_image):
                     continue
+                if not masked:
+                    image = image.copy()
+                    masked = True
                 logger.info(f'Position {i+1} is a failed')
                 x, y, w, h = self.partition[i].roi_back
                 image[y:y+h, x:x+w, ...] = 0
         # -----------------------------------------------------
-        target = self.order_medal.find_anyone(image)
-        if target:
-            center = target.front_center()
-            for i, click in enumerate(self.partition):
-                x1, x2, y1, y2 = click.roi_front[0], click.roi_front[0] + click.roi_front[2], \
-                                 click.roi_front[1], click.roi_front[1] + click.roi_front[3]
-                if x1 < center[0] < x2 and y1 < center[1] < y2:
-                    logger.info(f'Find one medal [{target}], order is {i + 1}')
-                    return target, i + 1
+        self._remaining_targets = 0
+        matches = self.order_medal.find_everyone(image, frame_id=None if masked else self.device.image_frame_id)
+        if matches:
+            priority_map = {img: idx for idx, img in enumerate(self.order_medal.images)}
+            cell_map = {}
+            for medal_rule, _score, (mx, my, mw, mh) in matches:
+                cx, cy = mx + mw / 2.0, my + mh / 2.0
+                for i, click in enumerate(self.partition):
+                    x1, x2 = click.roi_front[0], click.roi_front[0] + click.roi_front[2]
+                    y1, y2 = click.roi_front[1], click.roi_front[1] + click.roi_front[3]
+                    if x1 < cx < x2 and y1 < cy < y2:
+                        cell_idx = i + 1
+                        prio = priority_map.get(medal_rule, 99)
+                        if cell_idx not in cell_map or prio < cell_map[cell_idx][0]:
+                            cell_map[cell_idx] = (prio, medal_rule)
+                        break
+            if cell_map:
+                self._remaining_targets = len(cell_map)
+                best_prio = min(prio for prio, _ in cell_map.values())
+                best_cells = [(cell_idx, rule) for cell_idx, (prio, rule) in cell_map.items() if prio == best_prio]
+                chosen_index, chosen_medal = random.choice(best_cells)
+                logger.info(
+                    f'Find one medal [{chosen_medal}], order is {chosen_index} '
+                    f'(candidates={len(best_cells)}, remaining={self._remaining_targets})'
+                )
+                return chosen_medal, chosen_index
 
         return None, None
 

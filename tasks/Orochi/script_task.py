@@ -26,6 +26,25 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
     def _orochi_battle_key(self) -> str:
         return f"orochi_{self.config.orochi.orochi_config.layer}"
 
+    def _ensure_room_lock(self, timeout: float = 3.0) -> bool:
+        """在组队房间内按配置同步左下角阵容锁状态；开启局内换预设时强制解锁。"""
+        from module.base.timer import Timer
+        lock_enable = False if self.config.orochi.general_battle_config.preset_enable else self.config.orochi.general_battle_config.lock_team_enable
+        target_img = self.I_LOCK if lock_enable else self.I_UNLOCK
+        click_img = self.I_UNLOCK if lock_enable else self.I_LOCK
+        timer = Timer(timeout).start()
+        while not timer.reached():
+            self.screenshot()
+            if self.is_in_battle(False) or not self.is_in_room(False):
+                return False
+            if self.appear(target_img):
+                logger.info(f'Room team lock ensured: lock={lock_enable}')
+                return True
+            if self.appear_then_click(click_img, interval=0.8):
+                continue
+        logger.warning(f'Ensure room team lock timeout: lock={lock_enable}')
+        return False
+
     def _register_custom_pages(self) -> None:
         reward_page = self.navigator.resolve_page(page_reward)
         if reward_page is None:
@@ -133,9 +152,9 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
             self.goto_page(page_orochi)
             layer = self.config.orochi.orochi_config.layer
             self.check_layer(layer)
-            # https://github.com/runhey/OnmyojiAutoScript/issues/592
-            self.config.orochi.general_battle_config.lock_team_enable = True
-            self.check_lock(self.config.orochi.general_battle_config.lock_team_enable, self.I_OROCHI_LOCK, self.I_OROCHI_UNLOCK)
+            # 开启局内切换预设时必须解锁阵容，否则按用户配置的锁定状态执行
+            lock_enable = False if self.config.orochi.general_battle_config.preset_enable else self.config.orochi.general_battle_config.lock_team_enable
+            self.check_lock(lock_enable, self.I_OROCHI_LOCK, self.I_OROCHI_UNLOCK)
             # 创建队伍
             logger.info('Create team')
             while 1:
@@ -150,6 +169,7 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
             self.create_ensure()
             is_first = True
         # 这个时候我已经进入房间了哦
+        room_lock_checked = False
         while 1:
             self.screenshot()
             if self.current_count >= self.limit_count:
@@ -167,6 +187,8 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
                     success = False
                     break
                 continue
+            if not room_lock_checked:
+                room_lock_checked = self._ensure_room_lock()
             # 点击挑战
             if not is_first:
                 if self.run_invite(config=self.config.orochi.invite_config):
@@ -207,6 +229,7 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
         logger.info('Start run member')
         # 进入战斗流程
         self.device.stuck_record_add('BATTLE_STATUS_S')
+        room_lock_checked = False
         while 1:
             self.screenshot()
 
@@ -225,7 +248,9 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
 
             if self.is_in_room(False):
                 self.device.stuck_record_clear()
-                if self.wait_battle(wait_time=self.config.orochi.invite_config.wait_time):
+                if not room_lock_checked:
+                    room_lock_checked = self._ensure_room_lock()
+                if self.is_in_battle(False) or self.wait_battle(wait_time=self.config.orochi.invite_config.wait_time):
                     self.run_general_battle(
                         config=self.config.orochi.general_battle_config,
                         battle_key=self._orochi_battle_key()
