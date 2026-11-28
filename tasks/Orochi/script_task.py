@@ -44,7 +44,11 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
         return super()._handle_reward(context, config)
 
     def run(self) -> bool:
-        self.switch_orochi_souls()
+        in_battle = self.is_in_battle(True)
+        if not in_battle:
+            self.switch_orochi_souls()
+        else:
+            logger.info('Already in battle, skip soul switch and buff setup')
 
         limit_count = self.config.orochi.orochi_config.limit_count
         limit_time = self.config.orochi.orochi_config.limit_time
@@ -53,7 +57,7 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
         self.limit_time: timedelta = timedelta(hours=limit_time.hour, minutes=limit_time.minute, seconds=limit_time.second)
 
         config: Orochi = self.config.orochi
-        if not self.is_in_battle(True):
+        if not in_battle and not self.is_in_battle(True):
             self.goto_page(page_main)
             if config.orochi_config.soul_buff_enable:
                 self.open_buff()
@@ -116,27 +120,35 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
 
     def run_leader(self):
         logger.info('Start run leader')
-        self.goto_page(page_orochi)
-        layer = self.config.orochi.orochi_config.layer
-        self.check_layer(layer)
-        # https://github.com/runhey/OnmyojiAutoScript/issues/592
-        self.config.orochi.general_battle_config.lock_team_enable = True
-        self.check_lock(self.config.orochi.general_battle_config.lock_team_enable, self.I_OROCHI_LOCK, self.I_OROCHI_UNLOCK)
-        # 创建队伍
-        logger.info('Create team')
-        while 1:
-            self.screenshot()
-            if self.appear(self.I_CHECK_TEAM):
-                break
-            if self.appear_then_click(self.I_FORM_TEAM, interval=1):
-                continue
-        # 创建房间
-        self.create_room()
-        self.ensure_private()
-        self.create_ensure()
-        # 邀请队友
         success = True
         is_first = True
+        if self.is_in_battle(True):
+            logger.info('Leader already in battle, take over current battle')
+            self.run_general_battle(
+                config=self.config.orochi.general_battle_config,
+                battle_key=self._orochi_battle_key()
+            )
+            is_first = False
+        if not self.is_in_room():
+            self.goto_page(page_orochi)
+            layer = self.config.orochi.orochi_config.layer
+            self.check_layer(layer)
+            # https://github.com/runhey/OnmyojiAutoScript/issues/592
+            self.config.orochi.general_battle_config.lock_team_enable = True
+            self.check_lock(self.config.orochi.general_battle_config.lock_team_enable, self.I_OROCHI_LOCK, self.I_OROCHI_UNLOCK)
+            # 创建队伍
+            logger.info('Create team')
+            while 1:
+                self.screenshot()
+                if self.appear(self.I_CHECK_TEAM):
+                    break
+                if self.appear_then_click(self.I_FORM_TEAM, interval=1):
+                    continue
+            # 创建房间
+            self.create_room()
+            self.ensure_private()
+            self.create_ensure()
+            is_first = True
         # 这个时候我已经进入房间了哦
         while 1:
             self.screenshot()
@@ -218,6 +230,7 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
                         config=self.config.orochi.general_battle_config,
                         battle_key=self._orochi_battle_key()
                     )
+                    self.device.stuck_record_add('BATTLE_STATUS_S')
                 else:
                     break
             # 队长秒开的时候，检测是否进入到战斗中
@@ -226,6 +239,7 @@ class ScriptTask(GeneralBattle, GeneralInvite, GeneralBuff, GeneralRoom, GameUi,
                     config=self.config.orochi.general_battle_config,
                     battle_key=self._orochi_battle_key()
                 )
+                self.device.stuck_record_add('BATTLE_STATUS_S')
 
         while 1:
             # 有一种情况是本来要退出的，但是队长邀请了进入的战斗的加载界面
