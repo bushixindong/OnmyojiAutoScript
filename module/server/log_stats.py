@@ -22,6 +22,14 @@ _EQ_LINE_RE = re.compile(r"^═{15,}\s*$")
 _EQ_TITLE_LINE_RE = re.compile(r"^═{10,}\s+(?P<title>.*?)\s+═{10,}\s*$")
 _TITLE_LINE_RE = re.compile(r"^─{10,}\s*(?P<title>.*?)\s*─{10,}\s*$")
 _TASK_ENDED_RE = re.compile(r"^(?P<title>.+?)\s+task ended\b", re.IGNORECASE)
+_SIX_REALMS_RESULT_RE = re.compile(r"\[SixRealmsResult\]\s+(?P<result>win|lose)\b", re.IGNORECASE)
+_BATTLE_RESULT_RE = re.compile(r"Battle result:\s*(?P<result>Win|Lose)\b", re.IGNORECASE)
+_TASK_FAILED_RE = re.compile(r"^(?P<title>.+?)\s+failed\s*:", re.IGNORECASE)
+_TASK_CANCELLED_RE = re.compile(r"^(?P<title>.+?)\s+cancelled\b", re.IGNORECASE)
+_SIX_REALMS_ERROR_RE = re.compile(
+    r"Too many click for a button|GameStuckError|GamePageUnknownError|Cannot goto page|Unknown ui page",
+    re.IGNORECASE,
+)
 _BATTLE_TITLE = "GENERAL BATTLE START"
 _START_TITLE = "START"
 _SIX_REALMS_TITLE = "SIXREALMS"
@@ -44,6 +52,9 @@ class TaskRunState:
     last_time: datetime | None = None
     battle_count: int = 0
     battle_total_duration_seconds: float = 0.0
+    six_realms_win: int = 0
+    six_realms_boss_lose: int = 0
+    six_realms_error_lose: int = 0
 
 
 @dataclass
@@ -73,6 +84,8 @@ class LogStatsParser:
         self._six_realms_active = False
         self._six_realms_start_time: datetime | None = None
         self._six_realms_last_time: datetime | None = None
+        self._six_realms_in_boss = False
+        self._six_realms_run_outcome: str | None = None
 
     def consume_lines(self, lines: list[str]) -> None:
         index = 0
@@ -104,7 +117,7 @@ class LogStatsParser:
         parser = copy.deepcopy(self)
         if tail_lines:
             parser.consume_lines(tail_lines)
-        parser._close_active_battle()
+        parser._close_active_battle(is_eof=True)
         parser._close_active_task()
 
         tasks = parser._build_tasks_payload()
@@ -228,6 +241,8 @@ class LogStatsParser:
         self._six_realms_active = False
         self._six_realms_start_time = None
         self._six_realms_last_time = None
+        self._six_realms_in_boss = False
+        self._six_realms_run_outcome = None
 
     def _handle_start_boundary(self) -> None:
         runtime = self.runtime
@@ -278,6 +293,25 @@ class LogStatsParser:
         elif self._active_battle is not None:
             self._active_battle.last_time = ts
 
+        if self._six_realms_active and self._active_task is not None:
+            message = line.rsplit("|", 1)[-1].strip()
+            sr_matched = _SIX_REALMS_RESULT_RE.search(message)
+            if sr_matched:
+                self._six_realms_run_outcome = "win" if sr_matched.group("result").lower() == "win" else "boss_lose"
+                self._six_realms_in_boss = False
+            elif "Start boss battle" in message:
+                self._six_realms_in_boss = True
+            elif self._six_realms_in_boss and self._six_realms_run_outcome is None:
+                br_matched = _BATTLE_RESULT_RE.search(message)
+                if br_matched:
+                    self._six_realms_run_outcome = "win" if br_matched.group("result").lower() == "win" else "boss_lose"
+                    self._six_realms_in_boss = False
+            if self._six_realms_run_outcome is None:
+                if _TASK_CANCELLED_RE.match(message):
+                    self._six_realms_run_outcome = "cancelled"
+                elif _TASK_FAILED_RE.match(message) or _SIX_REALMS_ERROR_RE.search(message):
+                    self._six_realms_run_outcome = "error_lose"
+
         task_ended_title = self._extract_task_ended_title(line)
         if task_ended_title is not None:
             self._handle_task_ended(task_ended_title)
@@ -302,14 +336,19 @@ class LogStatsParser:
     def _handle_task_ended(self, title: str) -> None:
         if not self._six_realms_active or self._active_task is None:
             return
-        if self._normalize_title(title) != self._normalize_title(self._active_task.name):
-            return
-        self._close_active_battle()
+        norm = self._normalize_title(title)
+        if norm == self._normalize_title(self._active_task.name):
+            self._close_active_battle()
+        elif norm == _SIX_REALMS_TITLE:
+            # SixRealms 外层结束但子任务未正常打出 task ended（如异常中断）
+            self._close_active_battle()
 
-    def _close_active_battle(self) -> None:
+    def _close_active_battle(self, is_eof: bool = False) -> None:
         if self._active_task is None or self._active_battle is None:
             self._active_battle = None
             self._pending_battle_start = False
+            self._six_realms_in_boss = False
+            self._six_realms_run_outcome = None
             return
 
         start_time = self._active_battle.start_time
@@ -321,9 +360,21 @@ class LogStatsParser:
                 self._active_task.battle_total_duration_seconds + duration,
                 3,
             )
+            if self._six_realms_active:
+                outcome = self._six_realms_run_outcome
+                if outcome == "win":
+                    self._active_task.six_realms_win += 1
+                elif outcome == "boss_lose":
+                    self._active_task.six_realms_boss_lose += 1
+                elif outcome == "error_lose":
+                    self._active_task.six_realms_error_lose += 1
+                elif outcome is None and not is_eof:
+                    self._active_task.six_realms_error_lose += 1
 
         self._active_battle = None
         self._pending_battle_start = False
+        self._six_realms_in_boss = False
+        self._six_realms_run_outcome = None
 
     def _close_active_task(self) -> None:
         if self._active_task is None:
@@ -345,6 +396,9 @@ class LogStatsParser:
                 "total_duration_seconds": 0.0,
                 "battle_count": 0,
                 "battle_total_duration_seconds": 0.0,
+                "six_realms_win": 0,
+                "six_realms_boss_lose": 0,
+                "six_realms_error_lose": 0,
                 "runs": [],
             },
         )
@@ -355,6 +409,9 @@ class LogStatsParser:
             task_data["battle_total_duration_seconds"] + self._active_task.battle_total_duration_seconds,
             3,
         )
+        task_data["six_realms_win"] += self._active_task.six_realms_win
+        task_data["six_realms_boss_lose"] += self._active_task.six_realms_boss_lose
+        task_data["six_realms_error_lose"] += self._active_task.six_realms_error_lose
         task_data["runs"].append(
             {
                 "start_time": start_time.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3],
@@ -372,8 +429,9 @@ class LogStatsParser:
 
     def _build_tasks_payload(self) -> dict[str, dict[str, Any]]:
         cleaned_tasks: dict[str, dict[str, Any]] = {}
+        sr_names = set(_SIX_REALMS_TASK_NAMES.values())
         for task_name, task_data in self.summary.items():
-            cleaned_tasks[task_name] = {
+            entry: dict[str, Any] = {
                 "run_count": int(task_data.get("run_count", 0)),
                 "total_duration_seconds": round(float(task_data.get("total_duration_seconds", 0.0)), 3),
                 "battle": self._build_battle_payload(
@@ -382,6 +440,19 @@ class LogStatsParser:
                 ),
                 "runs": task_data.get("runs", []),
             }
+            win = int(task_data.get("six_realms_win", 0))
+            boss_lose = int(task_data.get("six_realms_boss_lose", 0))
+            error_lose = int(task_data.get("six_realms_error_lose", 0))
+            if task_name in sr_names or (win + boss_lose + error_lose) > 0:
+                lose = boss_lose + error_lose
+                entry["six_realms"] = {
+                    "total": win + lose,
+                    "win": win,
+                    "lose": lose,
+                    "boss_lose": boss_lose,
+                    "error_lose": error_lose,
+                }
+            cleaned_tasks[task_name] = entry
         return cleaned_tasks
 
     def _current_total_runtime(self) -> float:

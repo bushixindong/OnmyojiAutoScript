@@ -60,8 +60,9 @@
 
   async function loadRuntimeScripts() {
     // 保持原有初始化顺序：先布局脚本，再业务脚本。
-    await loadScript(`${STATIC_PREFIX}/js/layout-ui.js`);
-    await loadScript(`${STATIC_PREFIX}/js/app.js`);
+    const v = Date.now();
+    await loadScript(`${STATIC_PREFIX}/js/layout-ui.js?v=${v}`);
+    await loadScript(`${STATIC_PREFIX}/js/app.js?v=${v}`);
   }
 
   function showBootError(error) {

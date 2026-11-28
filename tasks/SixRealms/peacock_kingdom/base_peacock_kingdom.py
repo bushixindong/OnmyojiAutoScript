@@ -43,12 +43,16 @@ class BasePeacockKingdom(GeneralBattle, SixRealmsCommon):
         pages.page_battle = self.navigator.resolve_page(pages.page_battle)
         pages.page_battle.recognizer = pages.any_of(self.I_BOSS_SKIP, pages.page_battle.recognizer)
         pages.page_battle_result = self.navigator.resolve_page(pages.page_battle_result)
-        pages.page_battle_result.recognizer = pages.any_of(self.I_BOSS_BATTLE_AGAIN, self.I_BOSS_BATTLE_GIVEUP,
-                                                           self.I_PK_SELECT_0, self.I_PK_SELECT_3,
-                                                           self.I_PK_SKILL_REFRESH, self.I_UI_CONFIRM_SAMLL,
-                                                           pages.page_battle_result.recognizer)
+        pages.page_battle_result.recognizer = pages.any_of(
+            self.I_BOSS_BATTLE_AGAIN, self.I_BOSS_BATTLE_GIVEUP,
+            self.I_PK_SELECT_0, self.I_PK_SELECT_3,
+            self.I_PK_SKILL_REFRESH,
+            self.I_UI_CONFIRM_SAMLL, self.I_UI_NEW_CONFIRM, self.I_UI_CONFIRM,
+            pages.page_battle_result.recognizer,
+        )
         pages.page_reward = self.navigator.resolve_page(pages.page_reward)
-        pages.page_reward.recognizer = pages.any_of(self.I_COIN, self.I_SR_DOUBLE_REWARD_USE, self.I_BOSS_GET_EXP,
+        pages.page_reward.recognizer = pages.any_of(self.I_COIN, self.I_SR_DOUBLE_REWARD_USE,
+                                                    self.I_SR_DOUBLE_REWARD_CANCEL, self.I_BOSS_GET_EXP,
                                                     self.I_KP_BOSS_SHARE, self.I_BOSS_SHUTU, self.I_MS_SKILL_UNLOCK,
                                                     pages.page_reward.recognizer)
 
@@ -64,9 +68,13 @@ class BasePeacockKingdom(GeneralBattle, SixRealmsCommon):
             context.is_win = False
             self.click(self.I_BOSS_BATTLE_GIVEUP, interval=0.8)
             return BattleAction.CONTINUE
-        # 放弃之后的2次弹窗确认
+        # 放弃之后的2次弹窗确认（兼容新旧确认按钮及「不再提醒」）
         if self.appear(self.I_UI_CONFIRM_SAMLL):
             self.click(self.I_UI_CONFIRM_SAMLL, interval=0.8)
+            return BattleAction.CONTINUE
+        if self.appear_then_click(self.I_SR_NOT_TIP, interval=0.8):
+            return BattleAction.CONTINUE
+        if self.click_ui_confirm(interval=0.8):
             return BattleAction.CONTINUE
         # 力量或魅力强化
         if self.appear(self.I_PK_SELECT_0, interval=1.5) or self.appear(self.I_PK_SELECT_3, interval=1.5):

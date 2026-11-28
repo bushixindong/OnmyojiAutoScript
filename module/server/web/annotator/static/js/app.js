@@ -73,6 +73,8 @@
     imageUpload: document.getElementById("imageUpload"),
     imageFolder: document.getElementById("imageFolder"),
     uploadBtn: document.getElementById("uploadBtn"),
+    pullPhoneLatestBtn: document.getElementById("pullPhoneLatestBtn"),
+    pullPhoneRecentBtn: document.getElementById("pullPhoneRecentBtn"),
     refreshImagesBtn: document.getElementById("refreshImagesBtn"),
     removeImagesBtn: document.getElementById("removeImagesBtn"),
     clearImagesBtn: document.getElementById("clearImagesBtn"),
@@ -1162,6 +1164,47 @@
       showMessage(`上传成功，共 ${appendedImages.length} 张`, "ok");
     } finally {
       setUploadButtonLoading(false);
+    }
+  }
+
+  async function pullPhoneScreenshots(limit) {
+    if (!state.sessionId) {
+      return;
+    }
+    const btns = [el.pullPhoneLatestBtn, el.pullPhoneRecentBtn].filter(Boolean);
+    const activeBtn = limit === 1 ? el.pullPhoneLatestBtn : el.pullPhoneRecentBtn;
+    const origText = activeBtn ? activeBtn.textContent : "";
+    btns.forEach((b) => { b.disabled = true; });
+    if (activeBtn) {
+      activeBtn.classList.add("btn-loading");
+      activeBtn.textContent = "拉取中...";
+    }
+    try {
+      const payload = await api(`${API_PREFIX}/api/images/pull-phone`, {
+        method: "POST",
+        body: JSON.stringify({ session_id: state.sessionId, limit }),
+      });
+      const pulled = normalizeImages(payload.images);
+      if (pulled.length > 0) {
+        appendImages(pulled);
+        const latest = pulled[0];
+        if (latest) {
+          state.currentImageId = latest.id;
+          setMainImage(`${latest.url}?t=${Date.now()}`);
+          updateCurrentImageHighlight();
+          updateTestButtonVisibility();
+        }
+        const skipNote = payload.skipped ? `（跳过重复 ${payload.skipped} 张）` : "";
+        showMessage(`已从手机拉取 ${pulled.length} 张：${latest.name}${skipNote}`, "ok");
+      } else {
+        showMessage("手机最新截图已在列表中，无需重复拉取", "ok");
+      }
+    } finally {
+      btns.forEach((b) => { b.disabled = false; });
+      if (activeBtn) {
+        activeBtn.classList.remove("btn-loading");
+        activeBtn.textContent = origText;
+      }
     }
   }
 
@@ -2839,6 +2882,12 @@
     el.sourceMode.addEventListener("change", () => setSourceMode(el.sourceMode.value));
 
     el.uploadBtn.addEventListener("click", withError(uploadImages));
+    if (el.pullPhoneLatestBtn) {
+      el.pullPhoneLatestBtn.addEventListener("click", withError(() => pullPhoneScreenshots(1)));
+    }
+    if (el.pullPhoneRecentBtn) {
+      el.pullPhoneRecentBtn.addEventListener("click", withError(() => pullPhoneScreenshots(5)));
+    }
     el.refreshImagesBtn.addEventListener("click", withError(refreshImages));
     el.removeImagesBtn.addEventListener("click", withError(removeSelectedImages));
     el.clearImagesBtn.addEventListener("click", withError(clearImages));

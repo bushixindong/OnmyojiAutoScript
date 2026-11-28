@@ -24,11 +24,15 @@ class BaseMoonSea(GeneralBattle, SixRealmsCommon):
         pages.page_battle = self.navigator.resolve_page(pages.page_battle)
         pages.page_battle.recognizer = pages.any_of(self.I_BOSS_SKIP, pages.page_battle.recognizer)
         pages.page_battle_result = self.navigator.resolve_page(pages.page_battle_result)
-        pages.page_battle_result.recognizer = pages.any_of(self.I_BOSS_BATTLE_AGAIN, self.I_BOSS_BATTLE_GIVEUP,
-                                                           self.I_SELECT_3, self.I_SKILL_REFRESH, self.I_UI_CONFIRM_SAMLL,
-                                                           pages.page_battle_result.recognizer)
+        pages.page_battle_result.recognizer = pages.any_of(
+            self.I_BOSS_BATTLE_AGAIN, self.I_BOSS_BATTLE_GIVEUP,
+            self.I_SELECT_3, self.I_SKILL_REFRESH,
+            self.I_UI_CONFIRM_SAMLL, self.I_UI_NEW_CONFIRM, self.I_UI_CONFIRM,
+            pages.page_battle_result.recognizer,
+        )
         pages.page_reward = self.navigator.resolve_page(pages.page_reward)
-        pages.page_reward.recognizer = pages.any_of(self.I_COIN, self.I_SR_DOUBLE_REWARD_USE, self.I_BOSS_GET_EXP,
+        pages.page_reward.recognizer = pages.any_of(self.I_COIN, self.I_SR_DOUBLE_REWARD_USE,
+                                                    self.I_SR_DOUBLE_REWARD_CANCEL, self.I_BOSS_GET_EXP,
                                                     self.I_BOSS_SHARE, self.I_BOSS_SHUTU, self.I_MS_SKILL_UNLOCK,
                                                     pages.page_reward.recognizer)
 

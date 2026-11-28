@@ -139,6 +139,12 @@ class UploadImagesBody(BaseModel):
     images: list[UploadImageItem]
 
 
+class PullPhoneScreenshotsBody(BaseModel):
+    session_id: str
+    limit: int = 1
+    serial: str = ""
+
+
 class BatchDeleteImagesBody(BaseModel):
     session_id: str
     image_ids: list[str]
@@ -242,6 +248,20 @@ async def annotator_upload_images(data: UploadImagesBody):
             [item.dict() for item in data.images],
         )
         return {"code": "ok", "images": images}
+    except AnnotatorError as e:
+        _raise_annotator_error(e)
+
+
+@tool_app.post('/annotator/api/images/pull-phone')
+async def annotator_pull_phone_screenshots(data: PullPhoneScreenshotsBody):
+    try:
+        result = await run_in_threadpool(
+            annotator_manager.pull_phone_oasa_screenshots,
+            data.session_id,
+            data.limit,
+            data.serial,
+        )
+        return {"code": "ok", **result}
     except AnnotatorError as e:
         _raise_annotator_error(e)
 

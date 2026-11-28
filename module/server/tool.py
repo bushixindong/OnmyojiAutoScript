@@ -3,8 +3,10 @@
 # github https://github.com/runhey
 import json
 import multiprocessing
+import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -695,6 +697,118 @@ class AnnotatorManager:
             raise AnnotatorError("empty_upload", "未上传有效图片", 400)
         logger.info(f"[annotator] upload images, session={session_id}, count={len(results)}")
         return results
+
+    @staticmethod
+    def _find_adb() -> str:
+        candidates = []
+        android_home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or r"E:\toolchains\android-sdk"
+        exe = "adb.exe" if os.name == "nt" else "adb"
+        candidates.append(Path(android_home) / "platform-tools" / exe)
+        candidates.append(Path(r"E:\toolchains\android-sdk\platform-tools") / exe)
+        for cand in candidates:
+            if cand.is_file():
+                return str(cand)
+        found = shutil.which("adb")
+        if found:
+            return found
+        raise AnnotatorError("adb_not_found", "未找到 adb 可执行文件，请检查 ANDROID_HOME 或 PATH", 500)
+
+    @staticmethod
+    def _run_adb(args: list[str], timeout: int = 15) -> tuple[int, str]:
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        try:
+            proc = subprocess.run(
+                args,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                creationflags=flags,
+            )
+            out = (proc.stdout or "") + (proc.stderr or "")
+            return proc.returncode, out.strip()
+        except Exception as e:
+            return 1, str(e)
+
+    def pull_phone_oasa_screenshots(
+        self,
+        session_id: str,
+        limit: int = 1,
+        serial: str = "",
+    ) -> dict[str, Any]:
+        session = self._get_session(session_id)
+        limit = max(1, min(int(limit or 1), 20))
+        adb = self._find_adb()
+
+        target_serial = (serial or "").strip()
+        if not target_serial:
+            code, out = self._run_adb([adb, "devices"], timeout=8)
+            if code != 0:
+                raise AnnotatorError("adb_error", f"执行 adb devices 失败: {out}", 500)
+            for line in out.splitlines()[1:]:
+                parts = line.strip().split()
+                if len(parts) >= 2 and parts[1] == "device":
+                    target_serial = parts[0]
+                    break
+            if not target_serial:
+                raise AnnotatorError(
+                    "no_adb_device",
+                    "未检测到已连接的 ADB 手机设备，请先在构建控制台连接无线 ADB",
+                    400,
+                )
+
+        remote_dir = "/storage/emulated/0/Pictures/OASA"
+        code, out = self._run_adb(
+            [adb, "-s", target_serial, "shell", f"ls -1t {remote_dir} 2>/dev/null"],
+            timeout=10,
+        )
+        remote_names = [
+            ln.strip()
+            for ln in out.splitlines()
+            if ln.strip() and Path(ln.strip()).suffix.lower() in ALLOWED_IMAGE_EXT
+        ]
+        if not remote_names:
+            raise AnnotatorError(
+                "no_phone_screenshots",
+                f"手机 {remote_dir} 下暂无截图，请先在 OASA App 中点击截图保存",
+                404,
+            )
+
+        existing_names = {img.original_name for img in session.images.values()}
+        selected = remote_names[:limit]
+        results: list[dict[str, Any]] = []
+        skipped = 0
+        for fname in selected:
+            if limit > 1 and fname in existing_names:
+                skipped += 1
+                continue
+            suffix = Path(fname).suffix.lower() or ".png"
+            image_name = f"{uuid.uuid4().hex}_{self._safe_stem(fname)}{suffix}"
+            target = session.upload_dir / image_name
+            c_pull, pull_out = self._run_adb(
+                [adb, "-s", target_serial, "pull", f"{remote_dir}/{fname}", str(target)],
+                timeout=20,
+            )
+            if c_pull != 0 or not target.is_file():
+                logger.warning(f"[annotator] adb pull failed for {fname}: {pull_out}")
+                continue
+            image = session.add_image(target, "phone_oasa", fname)
+            results.append(image.to_dict(session_id))
+
+        if not results and skipped == 0:
+            raise AnnotatorError("adb_pull_failed", "从手机拉取截图失败，请检查 ADB 连接状态", 500)
+
+        logger.info(
+            f"[annotator] pull phone OASA screenshots, session={session_id}, "
+            f"serial={target_serial}, pulled={len(results)}, skipped={skipped}"
+        )
+        return {
+            "images": results,
+            "skipped": skipped,
+            "serial": target_serial,
+            "total_on_phone": len(remote_names),
+        }
 
     def list_images(self, session_id: str) -> list[dict[str, Any]]:
         session = self._get_session(session_id)

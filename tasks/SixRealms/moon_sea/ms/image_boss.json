@@ -65,8 +65,8 @@
   {
     "itemName": "boss_battle_again",
     "imageName": "ms_boss_battle_again.png",
-    "roiFront": "435,403,173,64",
-    "roiBack": "409,390,212,100",
+    "roiFront": "435,403,179,67",
+    "roiBack": "409,390,228,102",
     "method": "Template matching",
     "threshold": 0.8,
     "description": "description"
@@ -74,7 +74,7 @@
   {
     "itemName": "boss_battle_giveup",
     "imageName": "ms_boss_battle_giveup.png",
-    "roiFront": "671,399,175,59",
+    "roiFront": "665,406,181,63",
     "roiBack": "649,381,219,100",
     "method": "Template matching",
     "threshold": 0.8,

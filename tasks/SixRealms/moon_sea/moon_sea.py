@@ -118,7 +118,8 @@ class MoonSea(BaseMoonSea):
                     f'coin={self.coin_num}, steps={len(self.run_trace)}'
                 )
             logger.info('Start boss battle')
-            self.run_general_battle(battle_key='boss', exit_matcher=pages.page_moon_sea)
+            boss_win = self.run_general_battle(battle_key='boss', exit_matcher=pages.page_moon_sea)
+            logger.info(f'[SixRealmsResult] {"win" if boss_win else "lose"}')
             raise TaskEnd
         # 优先级：商店 > 神秘 > 混沌 > 星之屿 > 战斗
         islands = [self.I_MS_LAND_SHOP, self.I_MS_LAND_MYSTERY, self.I_MS_LAND_CHAOS, self.I_MS_LAND_STAR, self.I_MS_LAND_FIRE]

@@ -90,7 +90,8 @@ class PeacockKingdom(BasePeacockKingdom):
         if self.appear(self.I_PK_BOSS_PREPARE) and \
                 self.enter_battle(self.I_PK_BOSS_FIRE, boss_unlock=self.I_PK_BOSS_UNLOCK, boss_lock=self.I_PK_BOSS_LOCK):
             logger.info('Start boss battle')
-            self.run_general_battle(battle_key='boss', exit_matcher=pages.page_peacock_kingdom)
+            boss_win = self.run_general_battle(battle_key='boss', exit_matcher=pages.page_peacock_kingdom)
+            logger.info(f'[SixRealmsResult] {"win" if boss_win else "lose"}')
             raise TaskEnd
         # 优先级：商店 > 神秘 > 绽放之屿 > 战斗 > 混沌
         islands = [self.I_PK_LAND_STORE, self.I_PK_LAND_MYSTERY, self.I_PK_LAND_BLOOM, self.I_PK_LAND_FIRE,

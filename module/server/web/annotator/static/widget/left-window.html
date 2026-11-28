@@ -23,6 +23,10 @@
               <input id="imageFolder" type="file" accept="image/*" webkitdirectory directory multiple>
             </label>
             <button id="uploadBtn" type="button">上传</button>
+            <div class="row" style="margin-top:8px;">
+              <button id="pullPhoneLatestBtn" type="button" title="通过 ADB 从手机 /Pictures/OASA/ 拉取最新一张 1280×720 截图直接进入画布">拉取手机最新截图</button>
+              <button id="pullPhoneRecentBtn" type="button" title="拉取手机 /Pictures/OASA/ 最近 5 张截图">最近5张</button>
+            </div>
           </div>
 
           <div id="emulatorControls" class="block hidden">
