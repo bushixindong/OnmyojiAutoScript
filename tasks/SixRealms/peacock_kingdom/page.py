@@ -52,7 +52,7 @@ page_pk_map.connect(page_pk_main, GlobalGameAssets.I_UI_BACK_BLUE, key="page_pk_
 
 # 主界面退出弹窗
 page_pk_exit = Page(SixRealmsAssets.I_PK_EXIT_MAIN, category="peacock_kingdom", priority=88)
-page_pk_exit.connect(page_peacock_kingdom, SixRealmsAssets.I_PK_EXIT_MAIN, key="page_pk_exit->page_moon_sea")
+page_pk_exit.connect(page_peacock_kingdom, SixRealmsAssets.I_PK_EXIT_MAIN, key="page_pk_exit->page_peacock_kingdom")
 page_pk_exit.connect(page_pk_shop_land, random_click(ltrb=(True, True, True, True)), key="page_pk_exit->page_pk_shop_land")
 page_pk_exit.connect(page_pk_main, random_click(ltrb=(True, True, True, True)), key="page_pk_exit->page_pk_main")
 page_pk_exit.connect(page_pk_chaos_land, random_click(ltrb=(True, True, True, True)), key="page_pk_exit->page_pk_chaos_land")
@@ -61,7 +61,7 @@ page_pk_battle_land.connect(page_pk_exit, GlobalGameAssets.I_UI_BACK_BLUE, key="
 
 # 准备界面退出
 page_sr_prepare_exit.connect(page_peacock_kingdom, lambda task: task.click_ui_confirm(interval=0.8),
-                             key="page_sr_prepare_exit->page_moon_sea")
+                             key="page_sr_prepare_exit->page_peacock_kingdom")
 page_sr_prepare_exit.connect(page_pk_prepare, GlobalGameAssets.I_UI_CANCEL, key="page_sr_prepare_exit->page_pk_prepare")
 page_pk_prepare.connect(page_sr_prepare_exit, GlobalGameAssets.I_UI_BACK_BLUE, key="page_pk_prepare->page_sr_prepare_exit")
 page_sr_prepare_exit.add_enter_failure_hooks(GlobalGameAssets.I_UI_BACK_BLUE)
