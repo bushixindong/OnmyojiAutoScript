@@ -104,11 +104,11 @@ class SixRealmsCommon(GameUi, SixRealmsAssets):
         """
         logger.info('Refresh store')
         text = refresh_times_rule.ocr(self.device.image)
-        matches = re.search(f"剩\d+次", text)
+        matches = re.search(r"剩(\d+)次", text)
         if not matches:
             logger.warning('Refresh time not match, exit')
             return False
-        refresh_time = int(matches.group()[1])
+        refresh_time = int(matches.group(1))
         logger.info(f'Refresh time: {refresh_time}')
         if refresh_time <= 0:
             logger.warning('Refresh time is 0')
@@ -134,6 +134,7 @@ class SixRealmsCommon(GameUi, SixRealmsAssets):
         coin_num = coin_num_rule.ocr(self.device.image)
         buy_interval_timer = Timer(1.5)  # 控制购买间隔
         buy_cnt = 0
+        pending_buy_coin = None
         while True:
             self.screenshot()
             if self.click_ui_confirm(interval=0.7):
@@ -143,6 +144,11 @@ class SixRealmsCommon(GameUi, SixRealmsAssets):
             buy_interval_timer.reset()
             coin_num = coin_num_rule.ocr(self.device.image)
             logger.info(f'Current coin: {coin_num}')
+            if pending_buy_coin is not None:
+                if coin_num < pending_buy_coin:
+                    buy_cnt += 1
+                    logger.info(f'Confirmed purchase {skill_rule.name}: {pending_buy_coin} -> {coin_num} (cnt={buy_cnt})')
+                pending_buy_coin = None
             if buy_cnt >= buy_num:
                 logger.info(f'Buy {skill_rule.name} done')
                 break
@@ -153,8 +159,8 @@ class SixRealmsCommon(GameUi, SixRealmsAssets):
                 x, y = skill_rule.front_center()
                 x -= random.randint(35, 60)
                 y += random.randint(-skill_rule.roi_front[3] // 2, skill_rule.roi_front[3] // 2)
+                pending_buy_coin = coin_num
                 self.device.click(x=x, y=y, control_name=skill_rule.name)
-                buy_cnt += 1
                 continue
             if coin_num < skill_price + 100:
                 logger.info('Not enough coin to refresh and buy')
