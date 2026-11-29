@@ -465,19 +465,28 @@ class ScriptTask(GameUi, Summon, DailyTriflesAssets):
         if self.config.daily_trifles.today_is_done('store_sign'):
             logger.info('Today is done, skip')
             return
-        self.config.daily_trifles.done_record.store_sign_dt = datetime.now()
         self.goto_page(page_store_gift_room)
-        self.screenshot()
-        self.appear_then_click(self.I_GIFT_RECOMMEND, interval=1)
         logger.info('Enter store sign')
-        sleep(1)  # 等个动画
-        self.screenshot()
-        if not self.appear(self.I_GIFT_SIGN):
+        wait_timer = Timer(5).start()
+        found_sign = False
+        clicked_recommend = False
+        while not wait_timer.reached():
+            self.screenshot()
+            if self.appear(self.I_GIFT_SIGN):
+                found_sign = True
+                break
+            if not clicked_recommend and self.appear_then_click(self.I_GIFT_RECOMMEND, interval=1):
+                clicked_recommend = True
+                wait_timer = Timer(3).start()
+                continue
+        if not found_sign:
             logger.warning('There is no gift sign')
+            self.config.daily_trifles.done_record.store_sign_dt = datetime.now()
             return
 
         if self.ui_get_reward(self.I_GIFT_SIGN, click_interval=2.5):
             logger.info('Get reward of gift sign')
+            self.config.daily_trifles.done_record.store_sign_dt = datetime.now()
 
     def run_buy_sushi(self):
         logger.hr('store sushi', 2)

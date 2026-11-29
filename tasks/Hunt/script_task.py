@@ -2,102 +2,75 @@
 # @author runhey
 # github https://github.com/runhey
 from time import sleep
-from datetime import timedelta, datetime, time
-from cached_property import cached_property
+from datetime import datetime, time
 
 from module.exception import TaskEnd
 from module.logger import logger
 
 from tasks.GameUi.game_ui import GameUi
-from tasks.GameUi.page import page_main, page_hunt, page_hunt_kirin, page_shikigami_records
+from tasks.GameUi.page import page_hunt_kirin, page_shikigami_records
 from tasks.Component.GeneralBattle.general_battle import GeneralBattle
-from tasks.Component.GeneralBattle.config_general_battle import GeneralBattleConfig
 from tasks.Component.GeneralInvite.general_invite import GeneralInvite
 from tasks.Component.SwitchSoul.switch_soul import SwitchSoul
 from tasks.Hunt.assets import HuntAssets
 
 
 class ScriptTask(GameUi, GeneralBattle, GeneralInvite, SwitchSoul, HuntAssets):
-    kirin_day = True  # 不是麒麟就是阴界之门
-    tomorrow_kirin_day = True  # 明天是麒麟还是阴界之门
 
     def run(self):
         self.con_time = self.config.hunt.hunt_time
         if not self.check_datetime():
-            # 设置下次运行时间 为今天的晚上七点钟
             raise TaskEnd('Hunt')
-        con = self.config.hunt.hunt_config
-        if con.kirin_group_team != '-1,-1' or con.netherworld_group_team != '-1,-1':
-            self.goto_page(page_shikigami_records)
 
-            if self.kirin_day:
-                if con.kirin_group_team != '-1,-1':
-                    self.run_switch_soul(con.kirin_group_team)
-            else:
-                if con.netherworld_group_team != '-1,-1':
-                    self.run_switch_soul(con.netherworld_group_team)
-        if self.kirin_day:
-            self.goto_page(page_hunt_kirin)
-            self.kirin()
-        else:
-            self.goto_page(page_hunt)
-            self.netherworld()
+        switch_soul = self.config.hunt.switch_soul_config
+        if switch_soul.enable:
+            self.goto_page(page_shikigami_records)
+            self.run_switch_soul(switch_soul.switch_group_team)
+        if switch_soul.enable_switch_by_name:
+            self.goto_page(page_shikigami_records)
+            self.run_switch_soul_by_name(switch_soul.group_name, switch_soul.team_name)
+
+        self.goto_page(page_hunt_kirin)
+        self.kirin()
         sleep(1)
 
-        self.plan_tomorrow_hunt()
+        self.plan_next_kirin()
         raise TaskEnd('Hunt')
+
+    def _days_until_next_kirin(self, now: datetime, include_today: bool = False) -> int:
+        # 周一(0) ~ 周四(3) 为麒麟日
+        start = 0 if include_today else 1
+        for delta in range(start, 8):
+            wd = (now.weekday() + delta) % 7
+            if 0 <= wd <= 3:
+                return delta
+        return 1
 
     def check_datetime(self) -> bool:
         """
-        检查日期和时间, 会设置是麒麟还是阴界之门
-        :return: 符合麒麟19:00-21:00、阴界19:00-23:00的时间返回True, 否则返回False
+        检查日期和时间：仅周一~周四 06:00-23:00 执行麒麟
         """
         now = datetime.now()
         day_of_week = now.weekday()
-        if 0 <= day_of_week <= 3:
-            self.kirin_day = True
-        elif 4 <= day_of_week <= 6:
-            self.kirin_day = False
-        
-        if 3 <= day_of_week <= 5:
-            self.tomorrow_kirin_day = False
-        else:
-            self.tomorrow_kirin_day = True
+        if not (0 <= day_of_week <= 3):
+            logger.info('Today is not a Kirin day (Mon-Thu), rescheduling to next Kirin day')
+            self.plan_next_kirin(now)
+            raise TaskEnd('Hunt')
 
-        now = datetime.now()
-        # 如果时间在可执行时间(麒麟日6:00、阴界日19:00)之前则设定时间为当天的自定义时间，返回False
-        # 如果是在可执行时间则返回True
-        if self.kirin_day:
-            logger.info('Today is the Kirin day')
-            if now.time() < time(6, 0):
-                self.custom_next_run(task='Hunt', custom_time=self.con_time.kirin_time, time_delta=0)
-                raise TaskEnd('Hunt')
-            # 如果是麒麟日在23:00-23:59之间则设定时间为明天的自定义时间，返回False
-            elif now.time() > time(23, 0):
-                self.plan_tomorrow_hunt()
-                raise TaskEnd('Hunt')
-            else:
-                return True
-        else:
-            logger.info('Today is the Netherworld day')
-            if now.time() < time(17, 0):
-                self.custom_next_run(task='Hunt', custom_time=self.con_time.netherworld_time, time_delta=0)
-                raise TaskEnd('Hunt')
-            # 如果是阴界日在23:00-23:59之间则设定时间为明天的自定义时间，返回False
-            elif now.time() > time(23, 0):
-                self.plan_tomorrow_hunt()
-                raise TaskEnd('Hunt')
-            else:
-                return True
+        logger.info('Today is the Kirin day')
+        if now.time() < time(6, 0):
+            self.custom_next_run(task='Hunt', custom_time=self.con_time.kirin_time, time_delta=0)
+            raise TaskEnd('Hunt')
+        elif now.time() > time(23, 0):
+            self.plan_next_kirin(now)
+            raise TaskEnd('Hunt')
+        return True
 
-    def plan_tomorrow_hunt(self):
-        # 安排次日狩猎战，便于复用
-        if self.tomorrow_kirin_day:
-            logger.info('Tomorrow is the Kirin day')
-            self.custom_next_run(task='Hunt', custom_time=self.con_time.kirin_time, time_delta=1)
-        else:
-            logger.info('Tomorrow is the Netherworld day')
-            self.custom_next_run(task='Hunt', custom_time=self.con_time.netherworld_time, time_delta=1)
+    def plan_next_kirin(self, now: datetime = None):
+        now = now or datetime.now()
+        delta = self._days_until_next_kirin(now, include_today=False)
+        logger.info(f'Next Kirin scheduled in {delta} day(s)')
+        self.custom_next_run(task='Hunt', custom_time=self.con_time.kirin_time, time_delta=delta)
 
     def kirin(self):
         logger.hr('kirin', 2)
@@ -110,7 +83,6 @@ class ScriptTask(GameUi, GeneralBattle, GeneralInvite, SwitchSoul, HuntAssets):
             if self.appear_then_click(self.I_KIRIN_CHALLAGE, interval=1.5):
                 continue
             if self.appear(self.I_KIRIN_END):
-                # 今日已挑战
                 logger.warning('Today have already challenged the Kirin')
                 self.ui_click_until_disappear(self.I_UI_BACK_YELLOW)
                 return
@@ -121,35 +93,6 @@ class ScriptTask(GameUi, GeneralBattle, GeneralInvite, SwitchSoul, HuntAssets):
             exit_matcher=page_hunt_kirin,
         )
 
-    def netherworld(self):
-        logger.hr('netherworld', 2)
-        while 1:
-            self.screenshot()
-            if self.is_in_room(False):
-                self.screenshot()
-                if not self.appear(self.I_FIRE):
-                    continue
-                self.click_fire()
-                break
-
-            if self.appear_then_click(self.I_NW, interval=0.9):
-                continue
-            if self.click_ui_confirm(interval=0.9):
-                continue
-            if self.appear_then_click(self.I_NW_CHALLAGE, interval=1.5):
-                continue
-            if self.appear(self.I_NW_DONE):
-                # 今日已挑战
-                logger.warning('Today have already challenged the Netherworld')
-                self.ui_click_until_disappear(self.I_UI_BACK_RED)
-                return
-        logger.info('Start battle')
-        self.run_general_battle(
-            self.config.hunt.netherworld_battle_config,
-            battle_key="hunt_netherworld",
-            exit_matcher=page_hunt,
-        )
-
 
 if __name__ == '__main__':
     from module.config.config import Config
@@ -158,5 +101,3 @@ if __name__ == '__main__':
     d = Device(c)
     t = ScriptTask(c, d)
     t.screenshot()
-
-    t.run()

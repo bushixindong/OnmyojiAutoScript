@@ -20,7 +20,7 @@
   {
     "itemName": "confirm_close_diff_soul",
     "imageName": "gb_confirm_close_diff_soul.png",
-    "roiFront": "571,404,135,54",
+    "roiFront": "561,410,158,55",
     "roiBack": "517,374,226,112",
     "method": "Template matching",
     "threshold": 0.8,
@@ -29,7 +29,7 @@
   {
     "itemName": "disable_7days_diff_soul",
     "imageName": "gb_disable_7days_diff_soul.png",
-    "roiFront": "547,342,27,36",
+    "roiFront": "545,340,33,41",
     "roiBack": "524,325,70,71",
     "method": "Template matching",
     "threshold": 0.8,

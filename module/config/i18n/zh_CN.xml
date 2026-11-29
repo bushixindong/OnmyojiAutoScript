@@ -197,7 +197,10 @@
 	<message><source>Delegation</source><translation>式神委派</translation></message>
 	<message><source>GoryouRealm</source><translation>御灵之境</translation></message>
 	<message><source>CollectiveMissions</source><translation>集体任务</translation></message>
-	<message><source>Hunt</source><translation>狩猎战</translation></message>
+	<message><source>Hunt</source><translation>麒麟</translation></message>
+	<message><source>Netherworld</source><translation>阴界之门</translation></message>
+	<message><source>netherworld_time</source><translation>阴界之门时间</translation></message>
+	<message><source>NetherworldTime</source><translation>阴界之门时间</translation></message>
 	<message><source>MysteryShop</source><translation>神秘商店</translation></message>
 	<message><source>Duel</source><translation>斗技</translation></message>
 	<message><source>WantedQuests</source><translation>悬赏封印</translation></message>
@@ -245,7 +248,10 @@
 	<message><source>Delegation</source><translation>式神委派</translation></message>
 	<message><source>GoryouRealm</source><translation>御灵之境</translation></message>
 	<message><source>CollectiveMissions</source><translation>集体任务</translation></message>
-	<message><source>Hunt</source><translation>狩猎战</translation></message>
+	<message><source>Hunt</source><translation>麒麟</translation></message>
+	<message><source>Netherworld</source><translation>阴界之门</translation></message>
+	<message><source>netherworld_time</source><translation>阴界之门时间</translation></message>
+	<message><source>NetherworldTime</source><translation>阴界之门时间</translation></message>
 	<message><source>MysteryShop</source><translation>神秘商店</translation></message>
 	<message><source>Duel</source><translation>斗技</translation></message>
 	<message><source>WantedQuests</source><translation>悬赏封印</translation></message>
