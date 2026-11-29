@@ -49,12 +49,53 @@
 
 .center-panel {
   flex: 1 1 auto;
-  min-width: 620px;
-  margin: 0 4px;
+  min-width: 480px;
+  margin: 0 2px;
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+}
+
+.center-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+
+.center-panel-header h2 {
+  margin: 0;
+}
+
+.stage-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stage-tool-btn {
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.3;
+  border-radius: 4px;
+}
+
+.stage-tool-btn.active {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, var(--bg-rail-btn-active-1), var(--bg-rail-btn-active-2));
+  color: var(--text-title);
+}
+
+.stage-zoom-label {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  user-select: none;
 }
 
 .app.dock-open #leftContent,
@@ -72,7 +113,7 @@
   min-height: 180px;
   height: auto;
   max-height: none;
-  display: block;
+  display: flex;
   overflow: auto;
   border: 1px solid var(--line-main);
   border-radius: 8px;
@@ -80,27 +121,24 @@
     linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px,
     linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0 / 24px 24px,
     var(--bg-stage);
-  padding: 12px;
+  padding: 10px;
 }
 
 .stage-canvas-holder {
-  min-width: 100%;
-  width: max-content;
-  text-align: center;
+  margin: auto;
+  flex: 0 0 auto;
+  line-height: 0;
 }
 
 .image-stage {
   position: relative;
-  display: inline-block;
-  width: auto !important;
-  height: auto !important;
-  min-width: 320px;
-  min-height: 180px;
+  display: block;
+  min-width: 240px;
+  min-height: 135px;
   border: 1px solid var(--line-main);
   border-radius: 6px;
   overflow: hidden;
   background: var(--bg-stage-inner);
-  vertical-align: top;
   line-height: 0;
   box-shadow: var(--shadow-stage);
 }
@@ -108,10 +146,8 @@
 #mainImage {
   position: relative;
   display: block;
-  width: auto;
-  height: auto;
-  max-width: none;
-  max-height: none;
+  width: 100%;
+  height: 100%;
   object-fit: fill;
   user-select: none;
   pointer-events: none;
@@ -222,28 +258,62 @@ html[data-theme="light"] .roi .tag {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin-top: 8px;
+  margin-top: 6px;
   flex-shrink: 0;
 }
 
+.roi-values label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.roi-values label span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.roi-values label input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+}
+
 .output-panel {
-  margin-top: 8px;
+  margin-top: 6px;
   border: 1px solid var(--line-main);
   border-radius: 8px;
   background: var(--bg-subpanel);
   display: flex;
   flex-direction: column;
-  min-height: 120px;
-  max-height: 240px;
+  min-height: 72px;
+  max-height: 180px;
   flex: 0 0 auto;
   overflow: hidden;
+  padding: 0;
 }
 
 .center-output-panel {
   flex: 0 0 auto;
-  height: clamp(130px, 18vh, 220px);
-  min-height: 120px;
-  max-height: 240px;
+  height: clamp(78px, 12vh, 130px);
+  min-height: 72px;
+  max-height: 180px;
+}
+
+.center-output-panel.collapsed {
+  height: auto !important;
+  min-height: 0 !important;
+}
+
+.center-output-panel.collapsed .output-header {
+  border-bottom: 0;
+}
+
+.center-output-panel.collapsed .output-log {
+  display: none;
 }
 
 .output-header {
@@ -251,14 +321,20 @@ html[data-theme="light"] .roi .tag {
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--line-main);
-  padding: 8px 10px;
+  padding: 4px 8px;
+}
+
+.output-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .output-log {
   margin: 0;
-  padding: 8px 10px;
+  padding: 6px 8px;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-word;
   overflow: auto;
@@ -269,7 +345,7 @@ html[data-theme="light"] .roi .tag {
 
 @media (max-width: 1800px) {
   .center-panel {
-    min-width: 520px;
+    min-width: 440px;
   }
 }
 
@@ -279,9 +355,9 @@ html[data-theme="light"] .roi .tag {
   }
 
   .center-output-panel {
-    height: clamp(110px, 16vh, 180px);
-    min-height: 110px;
-    max-height: 180px;
+    height: clamp(72px, 10vh, 110px);
+    min-height: 68px;
+    max-height: 140px;
   }
 }
 

@@ -1,5 +1,14 @@
 <section class="panel center-panel" id="centerPanel">
-  <h2>ROI 画布</h2>
+  <div class="center-panel-header">
+    <h2>ROI 画布</h2>
+    <div class="stage-toolbar">
+      <button id="stageFitBtn" type="button" class="stage-tool-btn active" title="自适应画布完整显示整张截图">适应窗口</button>
+      <button id="stageActualBtn" type="button" class="stage-tool-btn" title="按原始像素 100% 显示">100%</button>
+      <button id="stageZoomOutBtn" type="button" class="stage-tool-btn" title="缩小">-</button>
+      <span id="stageZoomLabel" class="stage-zoom-label">适应</span>
+      <button id="stageZoomInBtn" type="button" class="stage-tool-btn" title="放大">+</button>
+    </div>
+  </div>
   <div id="stageWrap" class="stage-wrap">
     <div class="stage-canvas-holder">
       <div id="imageStage" class="image-stage">
@@ -25,14 +34,17 @@
     </div>
   </div>
   <div class="roi-values">
-    <label>roiFront（素材区域）<input id="roiFrontValue" type="text"></label>
-    <label>roiBack（搜索范围）<input id="roiBackValue" type="text"></label>
+    <label><span>roiFront</span><input id="roiFrontValue" type="text"></label>
+    <label><span>roiBack</span><input id="roiBackValue" type="text"></label>
   </div>
 
   <section class="panel output-panel center-output-panel" id="centerOutputPanel">
     <div class="output-header">
       <h3>输出</h3>
-      <button id="clearOutputBtn" type="button">清空输出</button>
+      <div class="output-header-actions">
+        <button id="toggleOutputBtn" type="button" class="stage-tool-btn">折叠</button>
+        <button id="clearOutputBtn" type="button" class="stage-tool-btn">清空输出</button>
+      </div>
     </div>
     <pre id="outputLog" class="output-log"></pre>
   </section>

@@ -19,6 +19,8 @@
       naturalWidth: 1280,
       naturalHeight: 720,
     },
+    stageZoomMode: "fit",
+    stageZoom: 1,
 
     sourceDirs: [],
     sourceLeafHasDirs: false,
@@ -92,6 +94,11 @@
     stageWrap: document.getElementById("stageWrap"),
     imageStage: document.getElementById("imageStage"),
     mainImage: document.getElementById("mainImage"),
+    stageFitBtn: document.getElementById("stageFitBtn"),
+    stageActualBtn: document.getElementById("stageActualBtn"),
+    stageZoomOutBtn: document.getElementById("stageZoomOutBtn"),
+    stageZoomInBtn: document.getElementById("stageZoomInBtn"),
+    stageZoomLabel: document.getElementById("stageZoomLabel"),
     noImagePlaceholder: document.getElementById("noImagePlaceholder"),
     roiFront: document.getElementById("roiFront"),
     roiBack: document.getElementById("roiBack"),
@@ -99,6 +106,8 @@
     roiBackValue: document.getElementById("roiBackValue"),
     testRoiFront: document.getElementById("testRoiFront"),
     testRoiBack: document.getElementById("testRoiBack"),
+    centerOutputPanel: document.getElementById("centerOutputPanel"),
+    toggleOutputBtn: document.getElementById("toggleOutputBtn"),
     outputLog: document.getElementById("outputLog"),
     clearOutputBtn: document.getElementById("clearOutputBtn"),
 
@@ -1454,25 +1463,45 @@
     }
   }
 
+  function updateStageToolbarUi(appliedScale) {
+    if (el.stageFitBtn) {
+      el.stageFitBtn.classList.toggle("active", state.stageZoomMode === "fit");
+    }
+    if (el.stageActualBtn) {
+      el.stageActualBtn.classList.toggle(
+        "active",
+        state.stageZoomMode === "custom" && Math.abs(state.stageZoom - 1) < 0.001,
+      );
+    }
+    if (el.stageZoomLabel) {
+      const pct = Math.max(1, Math.round((appliedScale || 1) * 100));
+      el.stageZoomLabel.textContent = state.stageZoomMode === "fit" ? `适应 ${pct}%` : `${pct}%`;
+    }
+  }
+
   function adjustStageByImage() {
     const naturalW = el.mainImage.naturalWidth || 1280;
     const naturalH = el.mainImage.naturalHeight || 720;
 
-    const containerW = el.stageWrap && el.stageWrap.parentElement
-      ? (el.stageWrap.parentElement.clientWidth - 28)
-      : 940;
+    const wrapRectW = el.stageWrap ? el.stageWrap.clientWidth : 0;
+    const wrapRectH = el.stageWrap ? el.stageWrap.clientHeight : 0;
+    const availW = Math.max(240, (wrapRectW || 960) - 24);
+    const availH = Math.max(160, (wrapRectH || 540) - 24);
 
-    const stageBaseH = window.innerWidth <= 1320
-      ? 520
-      : Math.min(window.innerHeight * 0.62, 640);
+    let stageScale;
+    if (state.stageZoomMode === "custom") {
+      stageScale = Math.max(0.25, Math.min(3, Number(state.stageZoom) || 1));
+    } else {
+      stageScale = Math.min(availW / naturalW, availH / naturalH, 1);
+      if (!Number.isFinite(stageScale) || stageScale <= 0) {
+        stageScale = 1;
+      }
+      state.stageZoom = stageScale;
+    }
 
-    const maxW = Math.max(320, containerW);
-    const maxH = Math.max(240, stageBaseH - 20);
-    const scale = Math.min(maxW / naturalW, maxH / naturalH, 1);
-
-    const stageScale = scale || 1;
-    el.imageStage.style.width = `${Math.round(naturalW * stageScale)}px`;
-    el.imageStage.style.height = `${Math.round(naturalH * stageScale)}px`;
+    el.imageStage.style.width = `${Math.max(1, Math.floor(naturalW * stageScale))}px`;
+    el.imageStage.style.height = `${Math.max(1, Math.floor(naturalH * stageScale))}px`;
+    updateStageToolbarUi(stageScale);
 
     fillRuleForm();
   }
@@ -2975,6 +3004,51 @@
     el.saveImageBtn.addEventListener("click", withError(saveImageCrop));
     el.saveRulesBtn.addEventListener("click", withError(saveRules));
     el.clearOutputBtn.addEventListener("click", clearOutput);
+
+    if (el.stageFitBtn) {
+      el.stageFitBtn.addEventListener("click", () => {
+        state.stageZoomMode = "fit";
+        adjustStageByImage();
+      });
+    }
+    if (el.stageActualBtn) {
+      el.stageActualBtn.addEventListener("click", () => {
+        state.stageZoomMode = "custom";
+        state.stageZoom = 1;
+        adjustStageByImage();
+      });
+    }
+    if (el.stageZoomOutBtn) {
+      el.stageZoomOutBtn.addEventListener("click", () => {
+        const base = Number(state.stageZoom) || 1;
+        state.stageZoomMode = "custom";
+        state.stageZoom = Math.max(0.25, Math.round((base - 0.15) * 100) / 100);
+        adjustStageByImage();
+      });
+    }
+    if (el.stageZoomInBtn) {
+      el.stageZoomInBtn.addEventListener("click", () => {
+        const base = Number(state.stageZoom) || 1;
+        state.stageZoomMode = "custom";
+        state.stageZoom = Math.min(3, Math.round((base + 0.15) * 100) / 100);
+        adjustStageByImage();
+      });
+    }
+    if (el.toggleOutputBtn && el.centerOutputPanel) {
+      el.toggleOutputBtn.addEventListener("click", () => {
+        const collapsed = el.centerOutputPanel.classList.toggle("collapsed");
+        el.toggleOutputBtn.textContent = collapsed ? "展开" : "折叠";
+        window.requestAnimationFrame(adjustStageByImage);
+      });
+    }
+    if (el.stageWrap && typeof ResizeObserver !== "undefined") {
+      const stageObserver = new ResizeObserver(() => {
+        if (state.stageZoomMode === "fit") {
+          adjustStageByImage();
+        }
+      });
+      stageObserver.observe(el.stageWrap);
+    }
   }
 
 

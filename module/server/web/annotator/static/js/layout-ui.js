@@ -1,5 +1,5 @@
 (function () {
-  const storageKey = "oas_annotator_layout_v3";
+  const storageKey = "oas_annotator_layout_v4";
   const themeKey = "oas_annotator_theme_v1";
 
   const leftWindow = document.getElementById("leftWindow");
@@ -37,9 +37,9 @@
     return;
   }
 
-  const minLeftWidth = 280;
+  const minLeftWidth = 220;
   const maxLeftWidth = 760;
-  const minRightWidth = 320;
+  const minRightWidth = 260;
   const maxRightWidth = 760;
   const minPanelHeight = 140;
   const minDockHeight = 140;
@@ -52,8 +52,8 @@
   const rightOrder = rightButtons.map((btn) => btn.dataset.panelId).filter(Boolean);
 
   const defaultState = {
-    leftWidth: 360,
-    rightWidth: 460,
+    leftWidth: 270,
+    rightWidth: 340,
     leftPanels: leftOrder.slice(),
     rightPanels: rightOrder.slice(),
     leftSplitRatio: 0.5,
@@ -469,6 +469,7 @@
         rightContent.style.width = `${state.rightWidth}px`;
       }
       updateRuleEditorCompactMode();
+      requestStageReflow();
     };
 
     const onUp = () => {
