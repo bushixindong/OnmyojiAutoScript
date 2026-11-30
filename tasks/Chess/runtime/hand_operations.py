@@ -342,6 +342,31 @@ class ChessHandOperationsMixin:
         )
         return None if position is None else int(position)
 
+    def _goldfish_equip_positions(self) -> set[int]:
+        """任何已知的金鱼所在格都不可作为装备目标。
+
+        金鱼是游戏召唤的特殊单位，不能穿御魂/纹章/守护之印。
+        原实现只在 _shikigami_name_at_set 里对「当前格」做等值判断，
+        _soul_targets 的专属分支和 _emblem_targets 完全不检查，
+        导致反复向金鱼格投装备失败、装备卡在备战席。
+        """
+        positions = set()
+        current = getattr(self, '_arakawa_goldfish_current_position', None)
+        if current is not None:
+            positions.add(int(current))
+        unit = getattr(self, '_board_special_units', {}).get('arakawa_goldfish', {})
+        unit_position = unit.get('position')
+        if unit_position is not None:
+            positions.add(int(unit_position))
+        # 仅当阵容确实触发荒川召唤时才屏蔽配置预留格，避免误伤普通阵容。
+        if len(self._active_arakawa_names()) >= 2:
+            target = self._arakawa_goldfish_target_position()
+            if target is not None:
+                positions.add(int(target))
+        if positions:
+            logger.debug(f'Chess goldfish equip-excluded positions: {sorted(positions)}')
+        return positions
+
     def _lineup_arakawa_names(self) -> set[str]:
         """返回当前阵容中带有荒川羁绊的式神。"""
         return {
@@ -398,6 +423,13 @@ class ChessHandOperationsMixin:
             )
             return True
         if not self._board_action_allowed():
+            # 原实现直接 return，pending 未置位；而 detect 入口对已记录
+            # 金鱼会早退，导致这次失败后永不重试。置 pending 保证下轮重试。
+            self._goldfish_relocation_pending = True
+            logger.debug(
+                'Chess goldfish move deferred: board action not allowed '
+                f'from set {source_position}'
+            )
             return False
         self._drag_chess(
             p1=self._set_position(source_position),
@@ -464,9 +496,18 @@ class ChessHandOperationsMixin:
                     # 详情确认打开后，同一帧只判定一次，不等待身份标志。
                     identified = bool(self.appear(self.I_CHECK_GOLDFISH))
                     if not identified:
-                        excluded.add(set_index)
+                        # 详情刚打开时金鱼标志可能还没出现。改为连续两次
+                        # 判定为非金鱼才排除，避免动画延迟造成永久误排除。
+                        failures = getattr(self, '_goldfish_miss_counts', {})
+                        failures[set_index] = failures.get(set_index, 0) + 1
+                        self._goldfish_miss_counts = failures
+                        if failures[set_index] >= 2:
+                            excluded.add(set_index)
                     else:
                         excluded.discard(set_index)
+                        misses = getattr(self, '_goldfish_miss_counts', {})
+                        misses.pop(set_index, None)
+                        self._goldfish_miss_counts = misses
                     logger.info(f'Chess Arakawa unit identified: set={set_index}, goldfish={identified}')
                     return identified
                 logger.debug(f'Chess goldfish inspection inconclusive: set={set_index}')
@@ -474,13 +515,55 @@ class ChessHandOperationsMixin:
         finally:
             self.close_shikigami_specifics_if_open()
 
+    def _goldfish_scan_positions(self) -> list[int]:
+        """金鱼扫描候选位：传统系统位 + 备阶段快照里的其它占位。
+
+        系统召唤的金鱼未必只落在 12/6/11/5；patch8 的回收候选已扩展，
+        金鱼扫描不能仍固定在四格，否则扩展位的金鱼永远不被识别。
+        """
+        positions = list(self.BOARD_RECALL_POSITIONS)
+        snapshot = getattr(self.chess_state, 'board_position_snapshot', None)
+        if snapshot and snapshot.get('occupied_positions'):
+            for set_index in snapshot['occupied_positions']:
+                if set_index not in positions:
+                    positions.append(int(set_index))
+        return positions
+
     def _detect_pending_arakawa_goldfish(self) -> bool:
         """按系统落位顺序查找金鱼，不依赖上阵前后人数差分。"""
         current = getattr(self, '_arakawa_goldfish_current_position', None)
         if current is not None:
             if getattr(self, '_goldfish_relocation_pending', False):
                 return self._move_arakawa_goldfish(current)
-            return False
+            # 金鱼可能被游戏重新召唤到别的格。原实现 here 直接 return，
+            # 导致旧坐标跨回合永久屏蔽新金鱼。每回合用 force 复核一次，
+            # 若原格已不是金鱼则清空状态、继续正常扫描。
+            check_round = self._read_round_number()
+            last_round = getattr(self, '_goldfish_verified_round', None)
+            if check_round is not None and check_round != last_round:
+                self._goldfish_verified_round = check_round
+                excluded_before = set(self.chess_state.goldfish_non_positions)
+                self.chess_state.goldfish_non_positions.discard(current)
+                still_goldfish = self._inspect_arakawa_goldfish(current, force=True)
+                if still_goldfish:
+                    return self._move_arakawa_goldfish(current)
+                # 只有"明确判定为非金鱼"才清空；详情超时（inconclusive，
+                # 未写入 excluded）时保守保留旧状态，避免误清真金鱼。
+                if current in self.chess_state.goldfish_non_positions:
+                    logger.info(
+                        'Chess goldfish no longer at recorded position '
+                        f'{current}; re-scanning for relocated goldfish'
+                    )
+                    self._arakawa_goldfish_current_position = None
+                    self._goldfish_relocation_pending = False
+                else:
+                    self.chess_state.goldfish_non_positions = excluded_before
+                    logger.debug(
+                        'Chess goldfish re-check inconclusive at '
+                        f'{current}; keep recorded state'
+                    )
+            else:
+                return False
         if (len(self._active_arakawa_names()) < 2
                 or self._arakawa_goldfish_target_position() is None
                 or not self._is_preparation_mode()):
@@ -492,7 +575,7 @@ class ChessHandOperationsMixin:
         protected.update(getattr(self, '_board_actual_positions', {}).get(
             name, self.shikigami_deploy_positions.get(name))
             for name in getattr(self, '_board_lineup_names', set()))
-        for position in self.BOARD_RECALL_POSITIONS:
+        for position in self._goldfish_scan_positions():
             if position in self.chess_state.goldfish_non_positions:
                 continue
             if position in protected:
@@ -516,7 +599,7 @@ class ChessHandOperationsMixin:
             return False
         current = getattr(self, '_arakawa_goldfish_current_position', None)
         if current is None:
-            if (set_index not in self.BOARD_RECALL_POSITIONS
+            if (set_index not in self._goldfish_scan_positions()
                     or set_index in getattr(self, '_player_deployed_positions', set())
                     or len(self._active_arakawa_names()) < 2
                     or self._arakawa_goldfish_target_position() is None
@@ -797,6 +880,21 @@ class ChessHandOperationsMixin:
         slots = self._board_frame_scan()
         return slots[index - 1]['star'] if slots else None
 
+    def _is_shikigami_maxed(self, name: str, board_star_by_pos: dict) -> bool:
+        """式神是否已满星（3星）：手牌或棋盘任一处出现 3 星即为真。
+
+        用于买牌时跳过已满星的同名卡，避免打工卡升到 3 星后仍被购买。
+        board_star_by_pos 必须在开商店前由 _board_frame_scan 采集——
+        商店打开时读棋盘会触发关店。
+        """
+        hand_stars = self._lineup_hand_stars(name)
+        if hand_stars and 3 in hand_stars:
+            return True
+        pos = getattr(self, '_board_actual_positions', {}).get(
+            name, self.shikigami_deploy_positions.get(name)
+        )
+        return bool(pos is not None and board_star_by_pos.get(int(pos)) == 3)
+
     def _find_best_shikigami_hand_card(
         self,
         excluded_names: set[str] | None = None,
@@ -856,12 +954,18 @@ class ChessHandOperationsMixin:
             logger.debug('No deployable Chess lineup hand card detected')
             return None
 
-        # 同名多张时先保留最左侧。不同式神先按阵容配置的上阵权重
-        # 排序（数值越低越优先），同权重再保持原有的从左到右顺序。
+        # 同名多张时优先保留高星（star 来自手牌勾玉边框识别），
+        # 同星级再保留最左侧。原实现纯按位置取最左侧，导致手里有
+        # 一星与二星同名式神时把一星上场、二星留在备战席。
+        # star=None 的异常帧按最低星处理，避免与正常卡比较时报错。
         selected_by_name = {}
         for candidate in sorted(
             candidates,
-            key=lambda item: (item['position'][0], -item['score']),
+            key=lambda item: (
+                -(item.get('star') or 0),
+                item['position'][0],
+                -item['score'],
+            ),
         ):
             selected_by_name.setdefault(candidate['name'], candidate)
         strategy_shikigami = self.get_lineup_strategy()['shikigami']
@@ -912,6 +1016,7 @@ class ChessHandOperationsMixin:
     ) -> list[tuple[int, tuple[int, int]]]:
         """优先返回阵容专属御魂目标，否则按原类型规则选位。"""
         strategy_shikigami = self.get_lineup_strategy()['shikigami']
+        goldfish_positions = self._goldfish_equip_positions()
         def can_equip(name: str) -> bool:
             _, soul_1, soul_2 = self._shikigami_attributes(name)
             occupied = (soul_1, soul_2)
@@ -932,6 +1037,7 @@ class ChessHandOperationsMixin:
             int(strategy_shikigami[name]['position'])
             for name in active_preferred_names
             if can_equip(name)
+            and int(strategy_shikigami[name]['position']) not in goldfish_positions
         )
         if preferred_positions:
             return [
@@ -939,9 +1045,12 @@ class ChessHandOperationsMixin:
                 for set_index in preferred_positions
             ]
 
-        # 专属目标已经上阵时保持硬优先；若目标式神尚未上阵，则不再
-        # 把御魂留在手牌，直接回退到普通攻/功能御魂分配规则。
-        if active_preferred_names:
+        # 专属目标已上阵但因槽位被纹章预留 / 已有御魂占满而无法装备时，
+        # 旧逻辑直接 return [] 让御魂留在手里。若该御魂是通用分类，
+        # 应回退到普通分配，避免堆满手牌阻断买卡。
+        # 这里用 _is_lineup_preferred_soul 判断：专属御魂仍保持硬约束，
+        # 通用御魂则允许回退。
+        if active_preferred_names and self._is_lineup_preferred_soul(soul_name):
             return []
 
         active_positions = sorted(
@@ -950,14 +1059,20 @@ class ChessHandOperationsMixin:
             if name in self.shikigami_deploy_positions
             # 声明过专属御魂的式神是硬约束目标，只能接受其列表中的
             # 御魂；通用输出/功能分类不得再把其他御魂塞给它。
-            and not strategy_shikigami[name].get('preferred_souls', ())
+            and (
+                not strategy_shikigami[name].get('preferred_souls', ())
+                # 若该御魂正是此式神的专属列表之一，即便专属目标因
+                # 纹章预留暂时无法装备，也允许在此处回退投放。
+                or soul_name in strategy_shikigami[name].get('preferred_souls', ())
+            )
         )
         wanted_front = category != 'attack'
         targets = []
         for set_index in active_positions:
             target_name = self._shikigami_name_at_set(set_index)
             if (
-                (set_index <= 6) != wanted_front
+                set_index in goldfish_positions
+                or (set_index <= 6) != wanted_front
                 or target_name is None
                 or not can_equip(target_name)
             ):
@@ -1303,7 +1418,15 @@ class ChessHandOperationsMixin:
             set_index, _ = selected_target
             target_name = self._shikigami_name_at_set(set_index)
             if target_name is None:
-                break
+                # 配置站位与实际站位可能不一致（系统自动上阵、金鱼换位、
+                # reconcile 删记录）。单个目标反查失败不应终止整轮装备，
+                # 否则后续所有御魂都留在手里。跳过该目标，继续下一组合。
+                logger.warning(
+                    'Chess soul target position not confirmed, skip this '
+                    f'candidate: soul={selected["name"]}, set={set_index}, '
+                    f'verified={sorted(verified_names)}'
+                )
+                continue
             hand_counts_before = Counter(
                 card['name'] for card in self._soul_hand_cards()
             )
@@ -1344,33 +1467,17 @@ class ChessHandOperationsMixin:
                     f'attempt={attempts}/2'
                 )
                 target_failures[target_name] += 1
-                _, soul_1, soul_2 = self._shikigami_attributes(target_name)
-                if (
-                    target_failures[target_name] >= 2
-                    and (soul_1 is None or soul_2 is None)
-                    and self._is_soul_equipment_allowed()
-                ):
-                    # 只撤销已失效的站位记录，式神携带属性随式神保留。
-                    deployed_names = set(
-                        getattr(self, '_board_lineup_names', set())
-                    )
-                    deployed_names.discard(target_name)
-                    self._board_lineup_names = deployed_names
-                    actual_positions = dict(
-                        getattr(self, '_board_actual_positions', {})
-                    )
-                    actual_positions.pop(target_name, None)
-                    self._board_actual_positions = actual_positions
-                    player_positions = set(
-                        getattr(self, '_player_deployed_positions', set())
-                    )
-                    player_positions.discard(set_index)
-                    self._player_deployed_positions = player_positions
-                    verified_names.discard(target_name)
+                # 旧逻辑在失败 2 次后把目标从 _board_lineup_names /
+                # verified_names 中删除，且写回 chess_state 跨调用持久。
+                # 但确认失败更可能是拖拽未生效或式神自带御魂未被识别，
+                # 删除目标会让该式神的专属御魂本局永久无处可装，
+                # 进而堆满手牌、阻断买卡。改为只跳过当前组合，
+                # 保留目标，留待下一次备阶段/战阶段重试。
+                if target_failures[target_name] >= 2:
                     logger.warning(
-                        f'Chess 式神已被转移，标记为未上阵: '
-                        f'name={target_name}, set={set_index}, '
-                        f'御魂装配失败次数={target_failures[target_name]}'
+                        'Chess soul target kept after repeated failures; '
+                        f'will retry next stage: name={target_name}, '
+                        f'set={set_index}, failures={target_failures[target_name]}'
                     )
                 continue
 
@@ -1423,6 +1530,18 @@ class ChessHandOperationsMixin:
                 'after close confirmation'
             )
             return []
+
+        # 前四回合保留系统自动上阵的卡填满棋盘，不回收。
+        # 回合数在此处只读一次（循环内截图会干扰详情 OCR），失败回退脚本侧值。
+        round_no = self._read_round_number()
+        if round_no is None:
+            round_no = getattr(self, '_current_round_no', None)
+        recall_cfg = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+        no_recall_before = getattr(recall_cfg, 'no_recall_before_round', 4)
+        early_round_no_recall = (
+            no_recall_before > 0 and round_no is not None
+            and round_no < no_recall_before
+        )
 
         self._detect_pending_arakawa_goldfish()
         deployed = []
@@ -1481,11 +1600,45 @@ class ChessHandOperationsMixin:
                 f'position={candidate["position"]}'
             )
             set_index = self.shikigami_deploy_positions[candidate['name']]
-            # 每次上阵前都检查系统自动上阵区域。若存在未由脚本登记的
-            # 单位，先将其中一个下阵；只有系统位为空时才以动态人数
-            # 判断是否还能直接上阵。
-            recalled_set = self._recall_one_system_board_card(
-                preferred_set_index=set_index,
+            # 前期过渡：棋盘实际未满时，保留系统自动上阵的式神凑羁绊；
+            # 棋盘实际已满时必须回收系统卡，让场下的预设卡能上场。
+            # 注意 capacity['full'] 只统计预设阵容卡（不含系统卡），
+            # 棋盘被系统卡占满时它仍是 False，不能用来判断真实满员。
+            board_count = self._read_board_position_count()
+            if board_count is not None:
+                # 缓存给战阶段清牌复用：棋盘识别只在备阶段可用。
+                self.chess_state.board_position_snapshot = board_count
+            board_full = (
+                board_count is not None
+                and board_count['current'] >= capacity['capacity']
+            )
+            need_recall = True
+            config = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+            keep_transition = getattr(config, 'keep_transition_shikigami', True)
+            if early_round_no_recall:
+                # 前四回合：系统卡留在场上填满格子，不回收。
+                # 即使棋盘已满也不腾位——这正是"用过渡卡撑前期"的意图；
+                # 第4回合后门控自动失效，恢复正常回收。
+                need_recall = False
+                logger.debug(
+                    'Keep Chess system-deployed cards before round 4: '
+                    f'round={round_no}, board='
+                    f'{board_count["current"] if board_count else "?"}/'
+                    f'{capacity["capacity"]}, target_set={set_index}'
+                )
+            elif keep_transition and not board_full:
+                occupied = self._board_set_has_shikigami(set_index)
+                need_recall = occupied is not False
+                if not need_recall:
+                    logger.debug(
+                        'Keep Chess system-deployed card for transition: '
+                        f'target set {set_index} is free, board '
+                        f'{board_count["current"] if board_count else "?"}/'
+                        f'{capacity["capacity"]}'
+                    )
+            recalled_set = (
+                self._recall_one_system_board_card(preferred_set_index=set_index)
+                if need_recall else None
             )
             if not self._is_preparation_mode():
                 logger.info('Stop Chess deployment: preparation ended during system-card recall')
@@ -1518,12 +1671,26 @@ class ChessHandOperationsMixin:
                     f'to set {set_index}, refreshed_position='
                     f'{candidate["position"]}'
                 )
-            elif capacity['full']:
-                logger.warning(
-                    'Stop deploying Chess hand cards: runtime lineup is full '
-                    'and no removable system-deployed card was found at '
-                    f'{self.BOARD_RECALL_POSITIONS}'
-                )
+            elif board_full:
+                if early_round_no_recall:
+                    # 棋盘满时上阵循环会提前 break，部署后的金鱼检测机会
+                    # 随之丢失。这里补一次：金鱼检测只做详情识别 + 棋盘内
+                    # 换位，不把系统卡拖回手牌，与"前四回合不回收"不冲突。
+                    self._detect_pending_arakawa_goldfish()
+                    logger.info(
+                        'Stop deploying Chess hand cards: early round keeps '
+                        f'system cards (round={round_no}), board full '
+                        f'{board_count["current"] if board_count else "?"}/'
+                        f'{capacity["capacity"]}'
+                    )
+                else:
+                    logger.warning(
+                        'Stop deploying Chess hand cards: board is full '
+                        f'({board_count["current"] if board_count else "?"}/'
+                        f'{capacity["capacity"]}) and no removable '
+                        'system-deployed card was found at '
+                        f'{self.BOARD_RECALL_POSITIONS}'
+                    )
                 break
 
             if not self.deploy_shikigami_hand_card(
@@ -1689,6 +1856,38 @@ class ChessHandOperationsMixin:
             return sum(card['name'] == name for card in self._soul_hand_cards())
         return len(self._hand_card_detections())
 
+    def _transition_keep_quota(self) -> int:
+        """返回本轮清牌最多可保留的非阵容式神数量。
+
+        返回 0 表示全部卖掉；>0 表示最多保留该数量的过渡卡。
+        棋盘真实满员时返回 0（卖掉全部过渡卡腾位）。
+        棋盘人数用备阶段缓存的快照——棋盘识别只在备阶段可用。
+        """
+        config = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+        if not getattr(config, 'keep_transition_shikigami', True):
+            return 0
+        capacity = self._read_lineup_capacity_status()
+        if capacity is None:
+            # 人口未知时保守保留（用默认上限），避免误卖过渡卡。
+            return int(getattr(config, 'transition_keep_limit', 2))
+
+        # 优先用备阶段缓存的棋盘占位；战阶段无法直接读棋盘。
+        board_count = (
+            getattr(self.chess_state, 'board_position_snapshot', None)
+            or self._read_board_position_count()
+        )
+        board_full = (
+            board_count is not None
+            and board_count['current'] >= capacity['capacity']
+        )
+        if board_full:
+            logger.debug(
+                'Chess transition keep disabled: board full '
+                f'{board_count["current"]}/{capacity["capacity"]}'
+            )
+            return 0
+        return int(getattr(config, 'transition_keep_limit', 2))
+
     def cleanup_non_lineup_hand_cards(
         self,
         allowed_modes: tuple[str, ...] = ('战',),
@@ -1705,6 +1904,9 @@ class ChessHandOperationsMixin:
 
         sold = []
         round_no = self._read_round_number()
+        # 过渡保留额度每轮清牌只算一次。emergency 时为 0（照卖过渡卡腾位）。
+        transition_quota = 0 if emergency else self._transition_keep_quota()
+        transition_kept = 0
         status = ('blocked' if self.chess_state.sale_failure_round == round_no
                   and self.chess_state.sale_failures else 'complete')
         clean_confirm_frames = 0
@@ -1791,6 +1993,16 @@ class ChessHandOperationsMixin:
                         and result['name'] in self.shikigami_deploy_positions
                     )
                 )
+                if (not keep and transition_kept < transition_quota
+                        and result['type'] == 'shikigami'):
+                    # 前期过渡：限量保留非阵容式神（默认最多 2 张），
+                    # 超出的卖掉，避免备战席堆积打工卡。
+                    keep = True
+                    transition_kept += 1
+                    logger.debug(
+                        f'Keep Chess transition shikigami '
+                        f'{result["name"]} ({transition_kept}/{transition_quota})'
+                    )
                 if keep:
                     continue
 
@@ -2023,10 +2235,18 @@ class ChessHandOperationsMixin:
         strategy_shikigami = self.get_lineup_strategy()['shikigami']
         if not self._keep_lineup_emblem(emblem_name):
             return []
+        goldfish_positions = self._goldfish_equip_positions()
+        # 只给「不带该羁绊」的式神：游戏内不允许给已带该羁绊的式神
+        # 装同名纹章，强行拖过去只会被游戏拒绝，属于无效操作。
         targets = []
         for name in verified_names:
             config = strategy_shikigami.get(name)
-            if config is None or bond in SHIKIGAMI_BONDS_BY_ROMAJI.get(name, ()):
+            if config is None:
+                continue
+            if bond in SHIKIGAMI_BONDS_BY_ROMAJI.get(name, ()):
+                continue
+            # 金鱼是召唤物，不能穿纹章；配置站位落在金鱼格时跳过。
+            if int(config['position']) in goldfish_positions:
                 continue
             preferred_souls = config.get('preferred_souls', ())
             preferred_emblems = config.get('preferred_emblems', ())
@@ -2066,6 +2286,15 @@ class ChessHandOperationsMixin:
                          if self._emblem_targets(item['name'], verified_names)
                          or not self._keep_lineup_emblem(item['name'])), None)
             if card is None:
+                # 体系纹章没有合法目标（全员已带该羁绊，或可装目标未上阵）
+                # 时保留在手里，等后续回合目标上阵再装。游戏不允许给
+                # 已带该羁绊的式神装同名纹章，因此不做回退投放。
+                # 原实现静默 break 无任何日志，这里补上便于真机定位。
+                logger.warning(
+                    'Keep Chess lineup emblems in hand: no equip target; '
+                    f'cards={[item["name"] for item in cards]}, '
+                    f'verified={sorted(verified_names)}'
+                )
                 break
             targets = self._emblem_targets(card['name'], verified_names)
             succeeded = False
@@ -2165,7 +2394,40 @@ class ChessHandOperationsMixin:
         player_positions = set(
             getattr(self, '_player_deployed_positions', set())
         )
+        # 优先回收传统系统位（12/6/11/5），再补充其它被占用但非脚本
+        # 登记的位置。系统赠送的卡未必只落在那四个格，若只扫固定候选
+        # 位，棋盘满时会出现「场上有非预设卡、场下有预设卡却上不去」。
         positions = list(self.BOARD_RECALL_POSITIONS)
+        goldfish_positions = self._goldfish_equip_positions()
+        # 已确认上阵的阵容式神所在格不能回收。
+        lineup_positions = {
+            int(pos)
+            for name, pos in getattr(self, '_board_actual_positions', {}).items()
+            if name in getattr(self, '_board_lineup_names', set())
+        } | {
+            self.shikigami_deploy_positions[name]
+            for name in getattr(self, '_board_lineup_names', set())
+            if name in self.shikigami_deploy_positions
+        }
+        snapshot = getattr(self.chess_state, 'board_position_snapshot', None)
+        if snapshot and snapshot.get('occupied_positions'):
+            for set_index in snapshot['occupied_positions']:
+                if set_index in positions:
+                    continue
+                if set_index in player_positions:
+                    # 脚本亲自部署的式神不能当系统卡回收。
+                    continue
+                if set_index in lineup_positions:
+                    # 已上阵的预设式神不能回收。
+                    continue
+                if set_index in goldfish_positions:
+                    # 金鱼召唤物不能回收（由专门的换位逻辑处理）。
+                    continue
+                positions.append(int(set_index))
+            logger.debug(
+                'Chess system-card recall positions expanded: '
+                f'{positions} (snapshot={snapshot.get("occupied_positions")})'
+            )
         if preferred_set_index in positions:
             positions.remove(preferred_set_index)
             positions.insert(0, preferred_set_index)

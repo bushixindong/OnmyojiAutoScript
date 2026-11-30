@@ -48,6 +48,8 @@ class ChessGameState:
     goldfish_non_positions: set[int] = field(default_factory=set)
     preparation_lineup_checked_rounds: set[int] = field(default_factory=set)
     economy_refresh_counts: dict[int, int] = field(default_factory=dict)
+    # 前期强制买经验的每回合计数（第3回合1次、第4回合2次）。
+    economy_experience_counts: dict[int, int] = field(default_factory=dict)
     drag_pending: set[str] = field(default_factory=set)
     sale_failure_round: int | None = None
     sale_failures: dict[tuple, int] = field(default_factory=dict)
@@ -59,6 +61,9 @@ class ChessGameState:
     economy_battle_mode: bool = False
     shop_assumed_open: bool = False
     board_lineup_names: set[str] = field(default_factory=set)
+    # 备阶段读到的棋盘占位（含系统卡），供战阶段清牌复用：
+    # 棋盘识别只在备阶段可用，战阶段无法直接读棋盘。
+    board_position_snapshot: dict[str, Any] | None = None
     board_actual_positions: dict[str, int] = field(default_factory=dict)
     player_deployed_positions: set[int] = field(default_factory=set)
     board_shikigami_attributes: dict[str, Any] = field(default_factory=dict)

@@ -447,6 +447,24 @@ class ChessLegacyScriptTask(
         if not self._is_preparation_mode():
             return
 
+        # 前期战力：第3回合买1次经验、第4回合买2次，绕过 reserve 门槛。
+        # 这两回合走强制路径后直接返回，避免常规 level<=5 序列叠加多买。
+        round_no = self._read_round_number()
+        if round_no is None:
+            round_no = getattr(self, '_current_round_no', None)
+        early_cfg = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+        early_enabled = getattr(early_cfg, 'early_experience_purchase', True)
+        early_target = (
+            {3: 1, 4: 2}.get(round_no, 0)
+            if early_enabled and round_no is not None else 0
+        )
+        if early_target:
+            self._run_early_experience_purchase(round_no, early_target)
+            self._finish_economy_cycle(
+                f'early-round experience override, round={round_no}'
+            )
+            return
+
         self._schedule_economy_cycle()
         while getattr(self, '_economy_pending', False):
             if not self._is_preparation_mode():
