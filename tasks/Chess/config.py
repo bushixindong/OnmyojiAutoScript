@@ -32,6 +32,56 @@ class ChessConfig(ConfigBase):
         title='百鬼优先所需御魂', default=True,
     )
 
+    hyakki_weighted_targets: bool = Field(
+        title='百鬼按阵容缺口权重选目标', default=True,
+        description='开启后被多名式神需要的御魂将优先作为投掷目标；关闭则退回随机选靶。',
+    )
+
+    prioritize_core_cards: bool = Field(
+        title='商店优先购买核心卡', default=True,
+        description='开启时按阵容权重先买核心卡（权重低者优先），金币不足时不再让工具人抢占预算；关闭则按商店槽位顺序购买。',
+    )
+
+    skip_maxed_shikigami: bool = Field(
+        title='满星式神不再购买', default=True,
+        description='同名式神在场上或手牌已达3星时，商店刷出该卡直接跳过，避免重复购买浪费金币。关闭则恢复原行为。',
+    )
+
+    economy_reserve_healthy: int = Field(
+        title='金币保留-血量健康', default=50, ge=0, le=200,
+        description='血量≥60 时升级/刷新前保留的金币。默认 50（与上游一致）；调低可让金币更早投入升级，减少金币堆积。买卡不受此值限制。',
+    )
+
+    economy_reserve_low_health: int = Field(
+        title='金币保留-血量偏低', default=40, ge=0, le=200,
+        description='血量 20-59 时升级/刷新前保留的金币。默认 40（与上游一致）。',
+    )
+
+    economy_emergency_health: int = Field(
+        title='紧急血量阈值', default=20, ge=1, le=100,
+        description='血量低于此值时停止升级、只刷新商店。默认 20（与上游一致）。',
+    )
+
+    early_experience_purchase: bool = Field(
+        title='前期强制买经验', default=True,
+        description='第3回合买1次经验、第4回合买2次，绕过金币保留门槛以快速升人口。关闭则恢复原有经济策略。',
+    )
+
+    no_recall_before_round: int = Field(
+        title='第几回合前不回收棋子', default=4, ge=1, le=20,
+        description='该回合之前不回收系统自动上阵的棋子，让它们填满棋盘撑前期战力；到该回合及之后，预设棋子无法上场时才回收。默认 4。',
+    )
+
+    keep_transition_shikigami: bool = Field(
+        title='前期保留过渡式神', default=True,
+        description='棋盘未满时限量保留系统送的非体系式神（数量见下项），避免备战席堆积；棋盘满员或手牌满时全部卖掉。注意：保留的卡只留在备战席，脚本不会主动把它们上场。关闭则一律卖非体系卡。',
+    )
+
+    transition_keep_limit: int = Field(
+        title='过渡式神保留上限', default=2, ge=0, le=10,
+        description='最多保留几张非体系式神在备战席，超出的自动卖掉。设 0 等于关闭保留。默认 2。',
+    )
+
     lineup_bond: LineupBond = Field(
         title='选择阵容羁绊',
         default=LineupBond.QIJIAOSHAN,

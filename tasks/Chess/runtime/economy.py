@@ -573,11 +573,52 @@ class ChessEconomyMixin:
         )
         return False
 
+    def _order_shop_purchase_targets(self, targets: list[dict]) -> list[dict]:
+        """按阵容部署权重排序购买目标：核心卡（低权重）优先。
+
+        原实现按商店槽位顺序购买，导致核心输出与工具人同优先级；
+        金币不足时可能先买工具人而错过核心卡。此排序只改变购买顺序，
+        不改变识别、 affordability 校验或点击确认逻辑。
+        """
+        config = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+        if not getattr(config, 'prioritize_core_cards', True):
+            return targets
+        positions = self.get_lineup_strategy().get('shikigami', {})
+
+        def key(item):
+            unit = positions.get(item['matched_name'], {})
+            weight = unit.get('deploy_weight', 1)
+            try:
+                weight = int(weight)
+            except (TypeError, ValueError):
+                weight = 1
+            # 同权重保持商店槽位顺序（稳定排序）。
+            return (weight, item['slot_index'])
+
+        ordered = sorted(targets, key=key)
+        if ordered != targets:
+            logger.info(
+                'Chess shop purchase ordered by lineup weight: '
+                f'{[item["matched_name"] for item in ordered]}'
+            )
+        return ordered
+
     def buy_lineup_shikigami_from_shop(self) -> list[str] | None:
         """整页识别一次记录目标，再逐格复核头像并购买。"""
         if not self._is_purchase_allowed():
             logger.debug('Stop Chess shop purchase: Hyakki mode detected')
             return None
+        # 棋盘星级快照必须在开商店前采集：_board_frame_scan 在商店打开时
+        # 会强制关店。用于跳过已满星（3星）的同名卡。
+        maxed_cfg = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+        skip_maxed = getattr(maxed_cfg, 'skip_maxed_shikigami', True)
+        board_star_by_pos = {}
+        if skip_maxed:
+            slots = self._board_frame_scan()
+            board_star_by_pos = (
+                {i + 1: slot['star'] for i, slot in enumerate(slots)}
+                if slots else {}
+            )
         if not self._ensure_shop_open():
             return None
 
@@ -611,6 +652,14 @@ class ChessEconomyMixin:
                 )
                 continue
 
+            if (skip_maxed
+                    and self._is_shikigami_maxed(matched['name'], board_star_by_pos)):
+                logger.info(
+                    f'Chess shop slot {slot_index}: skip maxed shikigami '
+                    f'{matched["name"]} (already 3-star)'
+                )
+                continue
+
             logger.debug(
                 f'Chess shop slot {slot_index}: {matched["source"]} -> '
                 f'{matched["name"]}, score={matched["score"]:.3f}'
@@ -634,6 +683,7 @@ class ChessEconomyMixin:
             'Chess shop target scan complete: '
             f'{[(item["slot_index"], item["matched_name"]) for item in targets]}'
         )
+        targets = self._order_shop_purchase_targets(targets)
         purchased = []
         for target in targets:
             if not self._is_purchase_allowed():
@@ -682,10 +732,14 @@ class ChessEconomyMixin:
         logger.debug(f'Chess shop check complete, purchased={purchased}')
         return purchased
 
-    @economy_scope
     @timed_action
     def purchase_lineup_cards_once(self) -> list[str] | None:
-        """确保商店打开后扫描并购买，不负责关闭商店。"""
+        """确保商店打开后扫描并购买，不负责关闭商店。
+
+        不套 @economy_scope：买卡本身不应受备阶段最后 12 秒闸门限制，
+        该闸门只应约束升级/刷新循环。否则备阶段末段连一次买卡都做不了，
+        金币持续堆积。模式/回目校验由 _is_purchase_allowed() 负责。
+        """
         return self.buy_lineup_shikigami_from_shop()
 
     def _reset_economy_state(self) -> None:
@@ -722,6 +776,7 @@ class ChessEconomyMixin:
         expected_cost: int,
         label: str,
         allow_hidden: bool,
+        ignore_reserve: bool = False,
     ) -> str:
         """点击经济按钮，以金币下降确认；返回 success/no_progress/unknown。"""
         gold_before = self._read_shop_gold()
@@ -740,7 +795,8 @@ class ChessEconomyMixin:
             level = self._read_level()
             gold = self._read_shop_gold()
             if (level is None or gold is None
-                    or not self._can_execute_economy_operation(level, gold, 'experience')):
+                    or not self._can_execute_economy_operation(
+                        level, gold, 'experience', ignore_reserve=ignore_reserve)):
                 return 'no_progress'
             self._clear_economy_click_history()
             if not self._economy_action_allowed():
@@ -775,6 +831,42 @@ class ChessEconomyMixin:
             )
 
         return 'no_progress'
+
+    def _run_early_experience_purchase(self, round_no: int, target: int) -> None:
+        """前期强制买经验：第3回合1次、第4回合2次，绕过 reserve 门槛。
+
+        仅用于增强前期战力；仍然要求买得起、非紧急血量、未到最终阶、
+        按钮可见、回目/阶段守卫通过。按回目计数保证幂等，宁可少买不多买。
+        """
+        counts = self.chess_state.economy_experience_counts
+        used = counts.get(round_no, 0)
+        if used >= target:
+            return
+        while used < target:
+            self.screenshot()  # same_frame 与详情缓存都依赖新截图失效
+            level = self._read_level()
+            gold = self._read_shop_gold()
+            if (level is None or gold is None
+                    or self._read_round_number() != round_no
+                    or not self._is_preparation_mode()):
+                return
+            result = self._click_economy_button_and_confirm_gold(
+                self.I_EXPERIENCE,
+                self.EXPERIENCE_COST,
+                'early experience',
+                allow_hidden=False,
+                ignore_reserve=True,
+            )
+            if result == 'no_progress':
+                return
+            # success 与 unknown 都计数：已点击但无法确认时宁可少买。
+            counts[round_no] = used + 1
+            used += 1
+            logger.info(
+                f'Chess early experience: round={round_no}, '
+                f'bought={used}/{target}, level={level}, gold={gold}, '
+                f'result={result}'
+            )
 
     def _shop_slot_refresh_snapshot(self, *, slots=None, recognize=True) -> dict[int, dict]:
         """保存五个商店槽位的身份和低分辨率图像，用于确认刷新。"""
@@ -961,7 +1053,14 @@ class ChessEconomyMixin:
 
     def _economy_emergency(self) -> bool:
         health = self.chess_state.current_health
-        return health is not None and health < 20
+        if health is None:
+            return False
+        config = getattr(
+            getattr(getattr(self.config, 'chess', None), 'chess_config', None),
+            'economy_emergency_health',
+            20,
+        )
+        return health < config
 
     def _economy_refresh_quota_available(self, level: int) -> bool:
         if self._economy_emergency() or level >= self._lineup_final_level():
@@ -985,8 +1084,12 @@ class ChessEconomyMixin:
     def _economy_reserve_for_level(self, level: int) -> int:
         if self._economy_emergency() or level >= self._lineup_final_level():
             return 0
+        config = getattr(self.config, 'chess', None)
+        config = getattr(config, 'chess_config', None)
         health = self.chess_state.current_health
-        return 40 if health is not None and health < 60 else 50
+        if health is not None and health < 60:
+            return int(getattr(config, 'economy_reserve_low_health', 40))
+        return int(getattr(config, 'economy_reserve_healthy', 50))
 
     def _reset_economy_sequence_if_level_changed(self, level: int) -> None:
         if self._economy_sequence_level == level:
@@ -1026,9 +1129,16 @@ class ChessEconomyMixin:
         level: int,
         gold: int,
         operation: str,
+        ignore_reserve: bool = False,
     ) -> bool:
         reserve = self._economy_reserve_for_level(level)
         if operation == 'experience':
+            # 前期强制买经验只绕过 reserve 金币门槛，仍保留安全条件：
+            # 非紧急血量、未到最终阶、买得起。
+            if ignore_reserve:
+                return (not self._economy_emergency()
+                        and level < self._lineup_final_level()
+                        and gold >= self.EXPERIENCE_COST)
             return (not self._economy_emergency()
                     and level < self._lineup_final_level()
                     and gold > reserve + self.EXPERIENCE_COST)
