@@ -62,7 +62,8 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
         else:
             if self.appear_then_click(self.I_BATTLE_FAIL_ABANDON, interval=1):
                 clicked = True
-        context.is_win = self.appear(self.I_CAP_SUCCESS) or self.appear(self.I_BATTLE_SUCCESS)
+        if self.appear(self.I_CAP_SUCCESS) or self.appear(self.I_BATTLE_SUCCESS):
+            context.is_win = True
         if not clicked:
             self.click(random_click(), interval=1.2)
         return BattleAction.CONTINUE
@@ -367,8 +368,19 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
                     stuck_refresh_timer.reset()
                     # 进入下一轮等待流程
                     self.device.stuck_record_add('BATTLE_STATUS_S')
+                elif getattr(self, '_wait_battle_reason', None) == 'room_destroyed':
+                    # 前一个 BOSS 结契成功后旧房间解散，回到外层继续等待队长发下一只 BOSS 的邀请
+                    logger.info('[Bondling][Member] room destroyed (likely BOSS captured), continue waiting for next invite')
+                    wait_timer.reset()
+                    stuck_refresh_timer.reset()
+                    self.device.stuck_record_clear()
+                    self.device.stuck_record_add('BATTLE_STATUS_S')
+                    continue
                 else:
-                    logger.info('[Bondling][Member] wait_battle returned False, exit member loop')
+                    logger.info(
+                        f'[Bondling][Member] wait_battle returned False '
+                        f'(reason={getattr(self, "_wait_battle_reason", "unknown")}), exit member loop'
+                    )
                     break
             # 队长秒开的时候，检测是否进入到战斗中
             elif self.is_in_battle(False):
@@ -788,6 +800,7 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
         self.device.stuck_record_add('BATTLE_STATUS_S')
         logger.info(f'[Bondling][Member] Wait battle {wait_second} seconds')
         success = True
+        self._wait_battle_reason = 'unknown'
         room_destroyed_frames = 0
         while 1:
             self.screenshot()
@@ -802,6 +815,7 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
                 room_destroyed_frames += 1
                 if room_destroyed_frames >= 2:
                     logger.warning('[Bondling][Member] Room destroyed (confirmed 2 frames)')
+                    self._wait_battle_reason = 'room_destroyed'
                     success = False
                     break
                 continue
@@ -809,16 +823,19 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
 
             if self.timer_wait.reached():
                 logger.warning(f'[Bondling][Member] Wait battle time out ({wait_second}s)')
+                self._wait_battle_reason = 'timeout'
                 success = False
                 break
 
             # 队长退房后自己变成了队长，需要同步退出房间
             if self.appear(self.I_FIRE) or self.appear(self.I_FIRE_SEA):
                 logger.warning('[Bondling][Member] Leader run away while wait battle and become leader now')
+                self._wait_battle_reason = 'leader_left'
                 success = False
                 break
 
             if self.appear(self.I_EXIT) or self.is_in_battle(False):
+                self._wait_battle_reason = 'battle'
                 success = True
                 logger.info("契灵：已经在战斗场景中")
                 break
@@ -841,7 +858,7 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
         # 2. 队长跑路（自己还是在房间里面）
         # 3. 等待时间到没有开始（还是在房间里面）
         # 4. 房间的时间到了被迫踢出房间（这个时候来到了探索/契灵界面）
-        if not success:
+        if not success and self._wait_battle_reason != 'room_destroyed':
             logger.info('Leave room')
             self.exit_room()
 
