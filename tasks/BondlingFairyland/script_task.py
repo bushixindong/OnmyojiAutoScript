@@ -387,9 +387,16 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
         if not bondling_stone_enable or not self.appear(self.I_STONE_SURE):
             self.ui_click_until_disappear(self.I_STONE_CLOSE, interval=1.2)
             return False
-        cu, res, total = self.O_B_STONE_NUMBER.ocr(self.device.image)
-        # 如果没有石头了
-        if cu == 0 and cu + res == total:
+        # 连续两帧确认没有石头，避免息屏冻结帧误判导致提前放弃购买。
+        stone_empty = False
+        for _ in range(2):
+            self.screenshot()
+            cu, res, total = self.O_B_STONE_NUMBER.ocr(self.device.image)
+            if not (cu == 0 and cu + res == total):
+                stone_empty = False
+                break
+            stone_empty = True
+        if stone_empty:
             self.ui_click_until_disappear(self.I_STONE_CLOSE, interval=1.2)
             logger.warning(f'已经没有鸣契石召唤契灵了')
             return False
@@ -453,12 +460,15 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
         self.lock_team()
 
         def check_ball_number():
-            self.screenshot()
-            cu, res, total = self.O_B_BALL_NUMBER.ocr(self.device.image)
-            if cu == 0 and cu + res == total and total == 99:
-                logger.warning(f'No ball number, exit')
-                return False
-            return True
+            # 息屏下虚拟屏帧推进变慢，单帧 OCR 误判"球数为 0"会直接
+            # 结束抓捕。连续两帧都判不足才退出，避免冻结帧误伤。
+            for _ in range(2):
+                self.screenshot()
+                cu, res, total = self.O_B_BALL_NUMBER.ocr(self.device.image)
+                if not (cu == 0 and cu + res == total and total == 99):
+                    return True
+            logger.warning(f'No ball number, exit')
+            return False
 
         # 检查抓捕契灵剩余数量
         if not check_ball_number():
@@ -567,15 +577,45 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
         """
         第一次进入任务的时候触发这一项方法：为了确保用户的选择默认是正确的
         在结契的跳转页面，进入结契设置，按照模式来勾选
+
+        息屏兼容：开启自动熄屏后虚拟屏帧推进会变慢，原实现用 ui_click
+        的无界循环等待目标出现，一帧没识别到就一直空转，最终触发 60s
+        卡死检测而中断整个任务（MODE1 不走此流程故不受影响）。
+        这里改为每一步有界等待；单步超时只告警不中断——设置项通常已有
+        正确默认值，跳过一步比中断任务好。
         :param mode:
         :return:
         """
         if mode == BondlingMode.MODE1:
             return None
         logger.info(f'Capture setting mode: {mode}')
-        self.ui_click(self.I_CLICK_CAPTION, self.I_CAPTION_ENSURE, interval=1)  # 打开结契设置
-        self.ui_click(self.I_C_AUTO_FALSE, self.I_C_AUTO_TRUE, interval=1)  # 自动结契
-        self.ui_click(self.I_C_MINIMAL_MODE_DISABLE, self.I_C_MINIMAL_MODE_ENABLE, interval=0.8)  # 极简模式
+
+        def click_until(click, stop, interval=1, timeout=12) -> bool:
+            ok = self.ui_click_until_appear_or_timeout(
+                click, stop, interval=interval, timeout=timeout
+            )
+            if not ok:
+                logger.warning(
+                    f'Capture setting step timeout: {click} -> {stop}; '
+                    'keep going with current setting'
+                )
+            return ok
+
+        def click_until_disappear(click, interval=1, timeout=12) -> bool:
+            ok = self.ui_click_until_disappear(
+                click, interval=interval, timeout=timeout, confirm_frames=2
+            )
+            if not ok:
+                logger.warning(
+                    f'Capture setting step timeout (disappear): {click}; '
+                    'keep going with current setting'
+                )
+            return ok
+
+        click_until(self.I_CLICK_CAPTION, self.I_CAPTION_ENSURE)  # 打开结契设置
+        click_until(self.I_C_AUTO_FALSE, self.I_C_AUTO_TRUE)  # 自动结契
+        click_until(self.I_C_MINIMAL_MODE_DISABLE, self.I_C_MINIMAL_MODE_ENABLE,
+                    interval=0.8)  # 极简模式
 
         target_true = None
         target_false = None
@@ -595,13 +635,13 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
             target_true = self.I_C_HIGH_TRUE
             target_false = self.I_C_HIGH_FALSE
         if target_true is not None:  # 切换盘子
-            self.ui_click(target_false, target_true, interval=1)
+            click_until(target_false, target_true)
         if target_continuous is not None:  # 是否连续结契
-            self.ui_click_until_disappear(target_continuous, interval=1)
+            click_until_disappear(target_continuous)
         if target_first is not None:  # 是否使用羁绊式神
-            self.ui_click_until_disappear(target_first, interval=1)
+            click_until_disappear(target_first)
         # 点击确定退出
-        self.ui_click_until_disappear(self.I_CAPTION_ENSURE, interval=1)
+        click_until_disappear(self.I_CAPTION_ENSURE)
         return None
 
     def lock_team(self):
