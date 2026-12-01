@@ -42,7 +42,7 @@ class GeneralRoom(BaseTask, GeneralRoomAssets):
                 return True
         return False
 
-    def ensure_private(self, room_mark: RuleImage = None) -> bool:
+    def ensure_private(self, room_mark: RuleImage = None, timeout: float = 15) -> bool:
         """
         确认私人房间, 不公开仅邀请
 
@@ -53,9 +53,11 @@ class GeneralRoom(BaseTask, GeneralRoomAssets):
 
         :param room_mark: 可选。房间已建成界面的特征图(如房间标题栏/协战队伍)。
                           为 None 时行为与旧版完全一致。
+        :param timeout: 最长等待时间（秒），防止息屏慢帧漏识导致 60s 卡死。
         :return:
         """
         logger.info('Ensure private')
+        wait_timer = Timer(timeout).start() if timeout else None
         while 1:
             self.screenshot()
             if self.appear(self.I_ENSURE_PRIVATE):
@@ -70,6 +72,9 @@ class GeneralRoom(BaseTask, GeneralRoomAssets):
             if room_mark is not None and self.appear(room_mark):
                 logger.info('Room already created, private ensured')
                 return True
+            if wait_timer and wait_timer.reached():
+                logger.warning(f'Ensure private timeout ({timeout}s), continue')
+                return False
         return False
 
     def ensure_public(self) -> bool:

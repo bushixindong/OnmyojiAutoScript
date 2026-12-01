@@ -110,8 +110,11 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
             _ = self.room_type
             self.timer_invite = Timer(20)
             self.timer_invite.start()
+            self.timer_emoji = Timer(20)
+            self.timer_emoji.start()
             self.ensure_room_type(len(config.friend_list.split('\n')))
-            self.invite_friends(config)
+            invite_ok = self.invite_friends(config)
+            logger.info(f'[Invite] first invite finished: ok={invite_ok}, room_type={self.room_type}')
         else:
             self.timer_invite = Timer(30)
             self.timer_invite.start()
@@ -120,16 +123,24 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
         wait_second = config.wait_time.second + config.wait_time.minute * 60
         self.timer_wait = Timer(wait_second)
         self.timer_wait.start()
+        log_timer = Timer(10).start()
+        logger.info(f'[Invite] run_invite loop start: is_first={is_first}, room_type={self.room_type}, wait_second={wait_second}s')
         while 1:
             self.screenshot()
             if self.timer_wait.reached():
-                logger.warning('Wait timeout')
+                logger.warning(f'[Invite] Wait timeout ({wait_second}s), room_type={self.room_type}, in_room={self.is_in_room(False)}')
                 return False
             if self.appear(self.I_MATCHING):
                 logger.warning('Timeout, now is no room')
                 return False
 
-            if not self.is_in_room():
+            in_room = self.is_in_room(False)
+            if log_timer.reached_and_reset():
+                logger.info(
+                    f'[Invite] waiting in room: is_first={is_first}, room_type={self.room_type}, '
+                    f'in_room={in_room}, elapsed={self.timer_wait.current():.1f}s/{wait_second}s'
+                )
+            if not in_room:
                 continue
 
             if self.timer_emoji and self.timer_emoji.reached():
@@ -147,8 +158,10 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
                     self.timer_invite.reset()
                 else:
                     logger.info('Wait for 30s and invite again')
-                    self.timer_invite = None
+                    # 息屏慢帧或队友结算延迟时单次补邀可能失败，保持周期重试避免永久停邀
+                    self.timer_invite.reset()
                 invite_success = self.invite_friends(config)
+                logger.info(f'[Invite] periodic invite finished: is_first={is_first}, ok={invite_success}')
                 if not is_first and self.room_type == RoomType.BONDLING_FAIRYLAND and not invite_success:
                     self._ensure_midway_bondling_invite(config)
         return False
@@ -217,7 +230,12 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
             return False
         logger.info(f'Need invite friend list: {config.friend_list_v}')
         if not self._open_invite_panel_if_needed(open_invite):
-            return True
+            # 只有确认队友已进房可直接开战时才视为无需邀请；否则明确返回 False 触发重试
+            if self.room_check_can_fire(config):
+                logger.info('[Invite] invite panel did not open, but teammate is already in room')
+                return True
+            logger.warning('[Invite] failed to open invite panel and room is not ready to fire')
+            return False
         friend_class = self._read_friend_classes()
         selected_set: set[str] = set()
         match config.find_mode:
@@ -306,17 +324,29 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
                 started = True
                 continue
 
-    @cached_property
-    def room_type(self) -> RoomType:
+    @property
+    def room_type(self) -> RoomType | None:
         """
-        只需要在队长进入的时候判断一次就可以了，任务后面之间使用
+        房间类型检测：仅在成功识别到非 None 结果后缓存，避免息屏慢帧漏识导致永久缓存 None。
+        """
+        cached = getattr(self, '_room_type', None)
+        if cached is not None:
+            return cached
+        for attempt in range(3):
+            self.screenshot()
+            detected = self.check_room_type(image=self.device.image)
+            if detected is not None:
+                self._room_type = detected
+                logger.info(f'Room type: {detected}')
+                return detected
+            if attempt < 2:
+                sleep(0.5)
+        logger.warning('[Invite] Room type undetermined on 3 frames, will retry later')
+        return None
 
-        :return:
-        """
-        self.screenshot()
-        room_type = self.check_room_type(image=self.device.image)
-        logger.info(f'Room type: {room_type}')
-        return room_type
+    @room_type.setter
+    def room_type(self, value: RoomType | None) -> None:
+        self._room_type = value
 
     def check_room_type(self, image: np.array = None, pre_type: RoomType = None) -> RoomType | None:
         """
@@ -455,9 +485,10 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
             click_y = int(np.random.randint(y, y + h))
         return click_x, click_y
 
-    def _wait_selected_appear(self, pre_cnt: int, timeout: float = 2) -> bool:
+    def _wait_selected_appear(self, pre_cnt: int, timeout: float = 5.0) -> bool:
         """
         点击后等待选中动画结束。要求连续两帧都识别到选中，避免单帧滞后误判。
+        息屏下虚拟屏帧推进较慢，将等待窗口放宽至 5s 防止超时后重复点击把已选好友取消勾选。
         """
         timer = Timer(timeout).start()
         selected_count = 0
@@ -481,9 +512,11 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
         max_retry = 3
         self.screenshot()
         pre_cnt = len(self.I_SELECTED.match_all_any(self.device.image, frame_id=self.device.image_frame_id))
-        for _ in range(max_retry):
+        for attempt in range(max_retry):
             self.screenshot()
-            if len(self.I_SELECTED.match_all_any(self.device.image, frame_id=self.device.image_frame_id)) >= pre_cnt + 1:
+            cur_cnt = len(self.I_SELECTED.match_all_any(self.device.image, frame_id=self.device.image_frame_id))
+            if cur_cnt >= pre_cnt + 1:
+                logger.info(f'[Invite] friend "{name}" already selected (cur_cnt={cur_cnt}, pre_cnt={pre_cnt})')
                 return True
             rule = self.O_FRIEND_NAME_1
             select_area = self._find_exact_friend_area(rule, name)
@@ -491,11 +524,18 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
                 rule = self.O_FRIEND_NAME_2
                 select_area = self._find_exact_friend_area(rule, name)
             if select_area is None:
-                logger.info('Current page no exact friend')
+                logger.info(f'[Invite] current page no exact friend "{name}"')
                 return False
             click_x, click_y = self._random_point_in_area(select_area)
+            logger.info(f'[Invite] click friend "{name}" attempt {attempt + 1}/{max_retry} at ({click_x}, {click_y}), pre_cnt={pre_cnt}')
             self.device.click(x=click_x, y=click_y, control_name=rule.name)
             if self._wait_selected_appear(pre_cnt):
+                logger.info(f'[Invite] friend "{name}" selected confirmed')
+                return True
+            # 息屏慢帧下若刚好第 1 帧已出现选中图标，避免立刻再次点击将其取消勾选
+            self.screenshot()
+            if len(self.I_SELECTED.match_all_any(self.device.image, frame_id=self.device.image_frame_id)) >= pre_cnt + 1:
+                logger.info(f'[Invite] friend "{name}" selected detected on post-timeout frame')
                 return True
         logger.warning(f'Find friend "{name}" but failed to select')
         return False
@@ -512,22 +552,28 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
         """
         按需打开邀请面板。
         :param open_invite: 是否需要在当前流程中主动打开邀请面板
-        :return: True 表示继续邀请流程，False 表示直接提前结束（保持当前兼容语义）
+        :return: True 表示已打开邀请面板可继续选人，False 表示未能打开面板
         """
         if not open_invite:
             return True
         logger.info('Click add to invite friend')
-        no_click_timeout = Timer(5).start()
+        no_click_timeout = Timer(10).start()
         click_timer = Timer(1)
+        any_clicked = False
         while True:
             self.screenshot()
             if no_click_timeout.started() and no_click_timeout.reached():
-                logger.warning('Cannot invite friend, maybe already existing')
+                logger.warning(
+                    f'[Invite] Cannot open invite panel within 10s '
+                    f'(clicked_add={any_clicked}, in_room={self.is_in_room(False)}, '
+                    f'add1={self.appear(self.I_ADD_1)}, add2={self.appear(self.I_ADD_2)})'
+                )
                 return False
             if self.appear(self.I_LOAD_FRIEND) or self.appear(self.I_INVITE_ENSURE):
                 # 面板可能仍在加载好友列表，等转圈消失再继续
                 sleep(0.5)
                 self.wait_until_disappear(self.I_I_LOAD, timeout=5)
+                logger.info('[Invite] invite panel opened')
                 return True
             if not click_timer.started() or click_timer.reached():
                 clicked = self.appear_then_click(self.I_ADD_1) or \
@@ -536,6 +582,7 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
                     self.appear_then_click(self.I_ADD_SEA)
                 click_timer.reset()
                 if clicked:
+                    any_clicked = True
                     no_click_timeout.reset()
 
     @staticmethod
@@ -555,8 +602,8 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
         """
         raw_list = []
         friend_class = []
-        # 面板刚打开/动画中 OCR 可能读空或残缺，最多重试一次
-        for attempt in range(2):
+        # 面板刚打开/息屏慢帧动画中 OCR 可能读空或残缺，最多重试 5 次
+        for attempt in range(5):
             raw_list = [
                 self.O_F_LIST_1.ocr(self.device.image).replace(' ', '').replace('、', ''),
                 self.O_F_LIST_2.ocr(self.device.image).replace(' ', '').replace('、', ''),
@@ -569,27 +616,32 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
                     friend_class.append(self._normalize_friend_class_name(item))
             if friend_class:
                 break
-            if attempt == 0:
-                logger.info('Friend class OCR empty, retry once')
+            if attempt < 4:
+                logger.info(f'[Invite] Friend class OCR empty (attempt {attempt + 1}/5, raw={raw_list}), retry')
+                sleep(0.5)
                 self.screenshot()
         logger.info(f'Friend class: {friend_class}')
         return friend_class
 
     def _switch_friend_class(self, index: int) -> None:
         """
-        切换到指定索引的好友分类标签。
+        切换到指定索引的好友分类标签（有界超时，避免息屏慢帧漏识小图标导致 60s 卡死）。
         :param index: 分类索引，0~3
         :return:
         """
-        match index:
-            case 0:
-                self.ui_click(self.I_FLAG_1_OFF, self.I_FLAG_1_ON, interval=1.2)
-            case 1:
-                self.ui_click(self.I_FLAG_2_OFF, self.I_FLAG_2_ON, interval=1.2)
-            case 2:
-                self.ui_click(self.I_FLAG_3_OFF, self.I_FLAG_3_ON, interval=1.2)
-            case 3:
-                self.ui_click(self.I_FLAG_4_OFF, self.I_FLAG_4_ON, interval=1.2)
+        pairs = {
+            0: (self.I_FLAG_1_OFF, self.I_FLAG_1_ON),
+            1: (self.I_FLAG_2_OFF, self.I_FLAG_2_ON),
+            2: (self.I_FLAG_3_OFF, self.I_FLAG_3_ON),
+            3: (self.I_FLAG_4_OFF, self.I_FLAG_4_ON),
+        }
+        pair = pairs.get(index)
+        if pair is None:
+            return
+        off_rule, on_rule = pair
+        ok = self.ui_click_until_appear_or_timeout(off_rule, on_rule, interval=1.2, timeout=10)
+        if not ok:
+            logger.warning(f'[Invite] switch friend class index={index} timeout (10s), continue with current tab')
 
     def _select_current_page_friends(self, friend_list: list[str], selected_set: set[str]) -> None:
         """
@@ -646,14 +698,15 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
         :param friend_list: 目标好友名称列表
         :return: 全部选中返回 True，否则 False
         """
-        logger.info('Click invite ensure')
+        logger.info(f'[Invite] Click invite ensure (selected={sorted(selected_set)}, target={friend_list})')
         if not confirm_rule:
             confirm_rule = self.I_INVITE_ENSURE
         if not self.appear(confirm_rule):
             logger.warning('No appear invite ensure while invite friend')
-        self.ui_click_until_disappear(confirm_rule)
+        else:
+            self.ui_click_until_disappear(confirm_rule, interval=1, timeout=10, confirm_frames=2)
         if len(selected_set) != len(friend_list):
-            logger.warning('Cannot find friend')
+            logger.warning(f'Cannot find friend (selected={sorted(selected_set)}, target={friend_list})')
             return False
         return True
 
@@ -705,24 +758,38 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
         if not self.appear(self.I_GI_SURE):
             return False
 
+        logger.info(f'[Invite] check_and_invite popup detected (default_invite={default_invite})')
         if default_invite:
             # 有可能是挑战失败的
             if self.appear(self.I_I_DEFAULT) or self.appear(self.I_I_NO_DEFAULT):
                 logger.info('Click default invite')
+                default_timer = Timer(12).start()
                 while 1:
                     self.screenshot()
                     if self.is_in_room(False):
                         break
+                    if not self.appear(self.I_GI_SURE):
+                        logger.info('[Invite] check_and_invite popup disappeared while checking default')
+                        break
                     if self.appear(self.I_I_DEFAULT):
+                        break
+                    if default_timer.reached():
+                        logger.warning('[Invite] check_and_invite default checkbox timeout (12s), continue to confirm')
                         break
                     if self.appear_then_click(self.I_I_NO_DEFAULT, interval=1):
                         continue
         # 点击确认
+        sure_timer = Timer(12).start()
         while 1:
             self.screenshot()
             if self.is_in_room(False):
+                logger.info('[Invite] check_and_invite confirmed -> in room')
                 break
             if not self.appear(self.I_GI_SURE):
+                logger.info('[Invite] check_and_invite confirmed -> popup closed')
+                break
+            if sure_timer.reached():
+                logger.warning('[Invite] check_and_invite confirm timeout (12s)')
                 break
             if self.appear_then_click(self.I_GI_SURE, interval=1):
                 continue
@@ -731,30 +798,58 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
 
     def check_then_accept(self) -> bool:
         """
-        队员接受邀请
-        :return:
+        队员接受邀请（增加有界超时与邀请消失兜底，避免息屏慢帧下无界空转触发 60s 卡死）
+        :return: 成功进入房间返回 True，否则返回 False（交回外层继续等待）
         """
         if not self.appear_accept():
             return False
-        logger.info('Click accept')
+        logger.info('[Invite] Member accept icon detected, start check_then_accept')
+        accept_timer = Timer(15).start()
+        missing_timer = Timer(5)
         while True:
             self.screenshot()
-            if self.is_in_room():
+            if self.is_in_room(False):
+                logger.info('[Invite] Member accepted invitation and entered room')
                 return True
             # 被秒开
             # https://github.com/runhey/OnmyojiAutoScript/issues/230
             if self.appear(GeneralBattleAssets.I_EXIT):
+                logger.info('[Invite] Member entered battle directly while accepting invitation')
                 return False
+            if accept_timer.reached():
+                logger.warning('[Invite] Member check_then_accept timeout (15s), return to wait loop')
+                return False
+
+            acted = False
             if self.appear_then_click(self.I_I_NO_DEFAULT, interval=1):
-                continue
-            if self.appear_then_click(self.I_GI_SURE, interval=1):
-                continue
-            if self.appear_then_click(self.I_I_ACCEPT_DEFAULT, interval=1):
-                continue
-            if self.appear_then_click(self.I_I_ACCEPT, interval=1) or \
+                acted = True
+            elif self.appear_then_click(self.I_GI_SURE, interval=1):
+                acted = True
+            elif self.appear_then_click(self.I_I_ACCEPT_DEFAULT, interval=1):
+                acted = True
+            elif self.appear_then_click(self.I_I_ACCEPT, interval=1) or \
                     self.appear_then_click(self.I_I_ACCEPT_APPRENTICE, interval=1):
+                acted = True
+
+            if acted:
+                missing_timer.clear()
                 continue
-        return True
+
+            has_ui = (
+                self.appear(self.I_I_NO_DEFAULT)
+                or self.appear(self.I_GI_SURE)
+                or self.appear(self.I_I_ACCEPT_DEFAULT)
+                or self.appear(self.I_I_ACCEPT)
+                or self.appear(self.I_I_ACCEPT_APPRENTICE)
+            )
+            if has_ui:
+                missing_timer.clear()
+            else:
+                if not missing_timer.started():
+                    missing_timer.start()
+                elif missing_timer.reached():
+                    logger.warning('[Invite] Member invitation UI disappeared without entering room (5s), return to wait loop')
+                    return False
 
     def appear_accept(self) -> bool:
         """出现邀请标志"""

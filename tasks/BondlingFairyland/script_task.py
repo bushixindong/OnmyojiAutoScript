@@ -15,7 +15,7 @@ from tasks.BondlingFairyland.assets import BondlingFairylandAssets
 from tasks.BondlingFairyland.config import BondlingMode, BondlingClass, BondlingSwitchSoul, BondlingConfig, UserStatus
 from tasks.Component.GeneralBattle.config_general_battle import GeneralBattleConfig
 from tasks.Component.GeneralBattle.general_battle import BattleAction, BattleContext, ExitMatcher, GeneralBattle
-from tasks.Component.GeneralInvite.general_invite import GeneralInvite
+from tasks.Component.GeneralInvite.general_invite import GeneralInvite, RoomType
 from tasks.Component.GeneralRoom.general_room import GeneralRoom
 from tasks.Component.SwitchSoul.switch_soul import SwitchSoul, switch_parser
 from tasks.GameUi.default_pages import page_battle_result, random_click
@@ -144,16 +144,25 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
     def run_leader(self):
         """  点击 求援， 组队模式  """
         logger.hr('Start run leader', 2)
+        # 契灵之境房间类型确定为 BONDLING_FAIRYLAND，避免息屏慢帧或队友秒进导致 room_type 误判为 None
+        self.room_type = RoomType.BONDLING_FAIRYLAND
         success = True
         is_first = True
         no_plate = False
+        outside_help_frames = 0
+        outside_area_frames = 0
+        leader_log_timer = Timer(10).start()
         while 1:
             def create_bond_team():
                 nonlocal no_plate
                 click_count = 0
+                zero_ball_frames = 0
+                log_timer = Timer(10).start()
+                logger.info('[Bondling][Leader] create_bond_team start')
                 while 1:
                     self.screenshot()
                     if self.appear(self.I_GI_IN_ROOM):
+                        logger.info('[Bondling][Leader] entered room (I_GI_IN_ROOM)')
                         return True
                     if self.appear_then_click(self.I_C_PLATE_LESS, interval=1):
                         logger.info('棋盘不足,准备退出')
@@ -170,31 +179,44 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
                     if self.click_ui_confirm(interval=1):
                         continue
                     if self.appear(self.I_CREATE_TEAM, interval=1):
+                        logger.info('[Bondling][Leader] create team dialog detected')
                         self.ensure_private(room_mark=self.I_GI_IN_ROOM)
                         self.appear_then_click(self.I_CREATE_TEAM, interval=2)
                         continue
                     # 求援
                     if self.appear(self.I_BALL_AREA, interval=1):
+                        logger.info('[Bondling][Leader] back on bondling area (I_BALL_AREA), current ball finished')
                         return False
                     if self.appear(self.I_BALL_HELP, interval=1):
                         cu, res, total = self.O_B_BALL_NUMBER.ocr(self.device.image)
-                        logger.info(f'ball is cu {cu}, total {total}')
+                        logger.info(f'[Bondling][Leader] ball is cu {cu}, total {total}')
                         if cu <= 0 and total == 99:
-                            logger.info('ball is not enough')
-                            return False
+                            zero_ball_frames += 1
+                            # 连续两帧确认球数为 0，避免息屏冻结帧 OCR 误判提前退出
+                            if zero_ball_frames >= 2:
+                                logger.info('[Bondling][Leader] ball is not enough (confirmed 2 frames)')
+                                return False
+                            continue
+                        zero_ball_frames = 0
                         if self.appear_then_click(self.I_BALL_HELP, interval=2):
                             sleep(1)
                             click_count += 1
+                            logger.info(f'[Bondling][Leader] clicked I_BALL_HELP ({click_count}/6)')
                             continue
+                    if log_timer.reached_and_reset():
+                        logger.info(
+                            f'[Bondling][Leader] create_bond_team waiting: click_count={click_count}, '
+                            f'in_room={self.is_in_room(False)}'
+                        )
 
             self.screenshot()
-        
-            
+
             if success:
                 is_first = True
                 if not create_bond_team() and not no_plate:
+                    logger.info('[Bondling][Leader] create_bond_team returned False without no_plate, switch ball')
                     return True
-            
+
             if no_plate:
                 #  TODO 不知为何无法识别，但会自动切换页面，不用也行
                 #  if self.appear(self.I_C_PLATE_BUY):
@@ -219,10 +241,17 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
                     break
 
             if self.appear(self.I_GI_IN_ROOM):
+                outside_help_frames = 0
+                outside_area_frames = 0
+                logger.info(
+                    f'[Bondling][Leader] in room: round={self.current_count}/{self.limit_count}, '
+                    f'is_first={is_first}, prev_success={success}'
+                )
                 # 点击挑战
                 if not is_first:
                     if self.run_invite(config=self.config.bondling_fairyland.invite_config):
                         success = self.run_general_battle(self.config.bondling_fairyland.battle_config)
+                        logger.info(f'[Bondling][Leader] battle finished: success={success}, count={self.current_count}/{self.limit_count}')
                         is_first = False
                     else:
                         # 邀请失败，退出任务
@@ -239,7 +268,34 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
                     else:
                         is_first = False
                         success = self.run_general_battle(self.config.bondling_fairyland.battle_config)
+                        logger.info(f'[Bondling][Leader] first battle finished: success={success}, count={self.current_count}/{self.limit_count}')
                         continue
+            else:
+                # 息屏慢帧下若结算漏识 22x21 的 I_CAP_SUCCESS，会导致 success=False 但已回到结契/地域外层页；
+                # 连续两帧确认已在房间外时自动恢复建房或切球，避免干等 I_GI_IN_ROOM 触发 60s 卡死。
+                if self.appear(self.I_BALL_HELP) or self.appear(self.I_CREATE_TEAM):
+                    outside_help_frames += 1
+                    outside_area_frames = 0
+                    if outside_help_frames >= 2:
+                        logger.warning('[Bondling][Leader] not in room with success=False, back on ball/create UI (2 frames) -> re-create team')
+                        outside_help_frames = 0
+                        success = True
+                        is_first = True
+                        continue
+                elif self.appear(self.I_BALL_AREA):
+                    outside_area_frames += 1
+                    outside_help_frames = 0
+                    if outside_area_frames >= 2:
+                        logger.warning('[Bondling][Leader] not in room with success=False, back on I_BALL_AREA (2 frames) -> return to switch_ball')
+                        return True
+                else:
+                    outside_help_frames = 0
+                    outside_area_frames = 0
+                if leader_log_timer.reached_and_reset():
+                    logger.info(
+                        f'[Bondling][Leader] waiting after battle: success={success}, is_first={is_first}, '
+                        f'in_room={self.is_in_room(False)}, gi_sure={self.appear(self.I_GI_SURE)}'
+                    )
         # 当结束或者是失败退出循环的时候只有两个UI的可能，在房间或者是在组队界面
         # 如果在房间就退出
         if self.exit_room():
@@ -261,19 +317,26 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
         logger.hr('Start run member', 2)
         # 开始等待队长拉人
         wait_time = self.config.bondling_fairyland.invite_config.wait_time
-        wait_timer = Timer(wait_time.minute * 60)
+        wait_second = wait_time.minute * 60 + wait_time.second
+        wait_timer = Timer(wait_second)
         wait_timer.start()
-        success = True
+        log_timer = Timer(10).start()
+        stuck_refresh_timer = Timer(180).start()
+        logger.info(f'[Bondling][Member] start waiting for invite: wait_second={wait_second}s, limit_time={self.limit_time}')
 
-        # 进入战斗流程
+        # 进入等待流程，挂长等待保护
         self.device.stuck_record_add('BATTLE_STATUS_S')
 
         while 1:
 
             self.screenshot()
 
+            if stuck_refresh_timer.reached_and_reset():
+                self.device.stuck_record_clear()
+                self.device.stuck_record_add('BATTLE_STATUS_S')
+
             if wait_timer.reached():
-                logger.info(f"队员等待超时:{wait_timer.current()}, 退出")
+                logger.info(f"队员等待超时:{wait_timer.current():.1f}s/{wait_second}s, 退出")
                 break
 
             # if self.current_count >= self.limit_count:
@@ -283,8 +346,14 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
                 logger.info('BondlingFairyland time limit out')
                 break
 
-            if self.check_then_accept():
-                continue
+            if self.appear_accept():
+                accepted = self.check_then_accept()
+                # check_then_accept 内的点击会清掉 detect_record，无论成功或超时都补挂长等待保护
+                self.device.stuck_record_add('BATTLE_STATUS_S')
+                stuck_refresh_timer.reset()
+                logger.info(f'[Bondling][Member] check_then_accept returned {accepted}')
+                if accepted:
+                    continue
 
             if self.is_in_room(False):
                 logger.info("契灵：已经在组队房间中")
@@ -293,20 +362,33 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
                 logger.info(f'Bondling room locked: {self._room_locked}')
                 if self.wait_battle(wait_time=self.config.bondling_fairyland.invite_config.wait_time):
                     self.run_general_battle(self.config.bondling_fairyland.battle_config)
+                    logger.info(f'[Bondling][Member] battle finished, count={self.current_count}')
                     wait_timer.reset()
-                    # 进入战斗流程
+                    stuck_refresh_timer.reset()
+                    # 进入下一轮等待流程
                     self.device.stuck_record_add('BATTLE_STATUS_S')
                 else:
+                    logger.info('[Bondling][Member] wait_battle returned False, exit member loop')
                     break
             # 队长秒开的时候，检测是否进入到战斗中
             elif self.is_in_battle(False):
+                logger.info('[Bondling][Member] detected already in battle (fast start by leader)')
                 self.run_general_battle(self.config.bondling_fairyland.battle_config)
+                logger.info(f'[Bondling][Member] fast-start battle finished, count={self.current_count}')
                 wait_timer.reset()
-                # 进入战斗流程
+                stuck_refresh_timer.reset()
+                # 进入下一轮等待流程
                 self.device.stuck_record_add('BATTLE_STATUS_S')
                 continue
+            elif log_timer.reached_and_reset():
+                logger.info(
+                    f'[Bondling][Member] waiting for invite: elapsed={wait_timer.current():.1f}s/{wait_second}s, '
+                    f'count={self.current_count}'
+                )
 
-        while 1:
+        cleanup_timer = Timer(15).start()
+        while not cleanup_timer.reached():
+            self.screenshot()
             # 有一种情况是本来要退出的，但是队长邀请了进入的战斗的加载界面
             if self.appear(self.I_CHECK_MAIN) or self.appear(self.I_CHECK_EXPLORATION) or self.appear(
                     self.I_BALL_AREA) or self.appear(self.I_BALL_HELP):
@@ -317,7 +399,6 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
             # 如果还在战斗中，就退出战斗
             if self.exit_battle():
                 pass
-                # 引用配置
         if UserStatus.MEMBER == self.config.bondling_fairyland.bondling_config.user_status:
             self.goto_page(page_main)
             self.set_next_run(task='BondlingFairyland', finish=True, success=True)
@@ -697,36 +778,69 @@ class ScriptTask(GameUi, GeneralInvite, GeneralRoom, GeneralBattle, SwitchSoul, 
         :return: 如果成功进入战斗（反正就是不在房间 ）返回 True
                  如果失败了，（退出房间）返回 False
         """
+        self.timer_emoji = Timer(15).start()
         wait_second = wait_time.second + wait_time.minute * 60
         self.timer_wait = Timer(wait_second)
         self.timer_wait.start()
-        logger.info(f'Wait battle {wait_second} seconds')
+        log_timer = Timer(10).start()
+        stuck_refresh_timer = Timer(180).start()
+        # 进房前点击接邀已清空 detect_record，此处重新挂上长等待标记避免 60s 卡死
+        self.device.stuck_record_add('BATTLE_STATUS_S')
+        logger.info(f'[Bondling][Member] Wait battle {wait_second} seconds')
         success = True
+        room_destroyed_frames = 0
         while 1:
             self.screenshot()
 
-            # 如果自己在探索界面或者是庭院，那就是房间已经被销毁了
+            if stuck_refresh_timer.reached_and_reset():
+                self.device.stuck_record_clear()
+                self.device.stuck_record_add('BATTLE_STATUS_S')
+
+            # 如果自己在探索界面、庭院或契灵外层界面，连续两帧确认房间已被销毁（避免加载过渡帧误判）
             if self.appear(self.I_CHECK_MAIN) or self.appear(self.I_CHECK_EXPLORATION) or self.appear(
                     self.I_BALL_AREA) or self.appear(self.I_BALL_HELP):
-                logger.warning('Room destroyed')
-                success = False
-                break
+                room_destroyed_frames += 1
+                if room_destroyed_frames >= 2:
+                    logger.warning('[Bondling][Member] Room destroyed (confirmed 2 frames)')
+                    success = False
+                    break
+                continue
+            room_destroyed_frames = 0
 
             if self.timer_wait.reached():
-                logger.warning('Wait battle time out')
+                logger.warning(f'[Bondling][Member] Wait battle time out ({wait_second}s)')
                 success = False
                 break
 
-            if self.appear(self.I_EXIT):
+            # 队长退房后自己变成了队长，需要同步退出房间
+            if self.appear(self.I_FIRE) or self.appear(self.I_FIRE_SEA):
+                logger.warning('[Bondling][Member] Leader run away while wait battle and become leader now')
+                success = False
+                break
+
+            if self.appear(self.I_EXIT) or self.is_in_battle(False):
                 success = True
                 logger.info("契灵：已经在战斗场景中")
                 break
 
-        # 调出循环只有这些可能性：
+            in_room = self.is_in_room(False)
+            if in_room and self.timer_emoji.reached():
+                self.timer_emoji.reset()
+                if self.appear_then_click(self.I_GI_EMOJI_1) or self.appear_then_click(self.I_GI_EMOJI_2):
+                    # 点击表情会触发 stuck_record_clear，立即补挂长等待标记
+                    self.device.stuck_record_add('BATTLE_STATUS_S')
+
+            if log_timer.reached_and_reset():
+                logger.info(
+                    f'[Bondling][Member] wait_battle in room: in_room={in_room}, '
+                    f'elapsed={self.timer_wait.current():.1f}s/{wait_second}s'
+                )
+
+        # 跳出循环只有这些可能性：
         # 1. 进入战斗（ui是战斗）
         # 2. 队长跑路（自己还是在房间里面）
         # 3. 等待时间到没有开始（还是在房间里面）
-        # 4. 房间的时间到了被迫提出房间（这个时候来到了探索界面）
+        # 4. 房间的时间到了被迫踢出房间（这个时候来到了探索/契灵界面）
         if not success:
             logger.info('Leave room')
             self.exit_room()
