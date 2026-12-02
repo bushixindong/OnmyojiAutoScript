@@ -38,7 +38,7 @@ class MoonSea(BaseMoonSea):
             pages.page_battle_prepare: self.run_on_ms_challenge,
             pages.page_battle: self.run_on_ms_challenge,
             pages.page_battle_result: self.run_on_ms_challenge,
-            pages.page_reward: lambda : self.click(pages.random_click(), interval=1.2),
+            pages.page_reward: self.run_on_ms_reward,
         }
 
     def run(self):
@@ -59,6 +59,18 @@ class MoonSea(BaseMoonSea):
             except TaskEnd:
                 break
         logger.info('Moon Sea task ended')
+
+    def run_on_ms_reward(self):
+        """外层主循环遇到结算/奖励弹窗时，优先处理双倍/万相赐福等模态弹窗，再点空白处领奖"""
+        if self.appear_then_click(self.I_SR_DOUBLE_REWARD_CANCEL, interval=1.5):
+            return
+        if self.appear(self.I_SR_CHECK_BUY_BOX):
+            self.appear_then_click(self.I_SR_NOT_TIP, interval=1.5)
+            if self.appear_then_click(self.I_UI_CANCEL, interval=1.5):
+                return
+        if self.click_ui_confirm(interval=1.5):
+            return
+        self.click(pages.random_click(), interval=1.2)
 
     def run_on_ms(self):
         """月之海界面"""

@@ -442,6 +442,44 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
             return ''
         return str(text).replace(' ', '').replace('　', '').strip()
 
+    @staticmethod
+    def _levenshtein_distance(a: str, b: str) -> int:
+        if a == b:
+            return 0
+        if not a:
+            return len(b)
+        if not b:
+            return len(a)
+        prev = list(range(len(b) + 1))
+        for i, ca in enumerate(a, 1):
+            curr = [i]
+            for j, cb in enumerate(b, 1):
+                cost = 0 if ca == cb else 1
+                curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
+            prev = curr
+        return prev[-1]
+
+    @staticmethod
+    def _max_fuzzy_distance(target_len: int) -> int:
+        if target_len <= 2:
+            return 0
+        if target_len <= 5:
+            return 1
+        return 2
+
+    @staticmethod
+    def _box_to_area(rule, box) -> tuple[int, int, int, int]:
+        rec_x = box[0, 0]
+        rec_y = box[0, 1]
+        rec_w = box[1, 0] - box[0, 0]
+        rec_h = box[2, 1] - box[0, 1]
+        return (
+            int(rec_x + rule.roi[0]),
+            int(rec_y + rule.roi[1]),
+            int(rec_w),
+            int(rec_h)
+        )
+
     def _find_exact_friend_area(self, rule, name: str) -> tuple[int, int, int, int] | None:
         target_name = self._normalize_friend_name_text(name)
         if not target_name:
@@ -455,20 +493,55 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
             ocr_text = self._normalize_friend_name_text(result.ocr_text)
             if ocr_text != target_name:
                 continue
-            box = result.box
-            rec_x = box[0, 0]
-            rec_y = box[0, 1]
-            rec_w = box[1, 0] - box[0, 0]
-            rec_h = box[2, 1] - box[0, 1]
-            area = (
-                int(rec_x + rule.roi[0]),
-                int(rec_y + rule.roi[1]),
-                int(rec_w),
-                int(rec_h)
-            )
+            area = self._box_to_area(rule, result.box)
             logger.info(f'Exact match friend "{name}" in {rule.name} at {area}')
             return area
         return None
+
+    def _find_friend_area_on_page(self, name: str):
+        """
+        在当前邀请页（左列 + 右列）查找目标好友：
+        1. 优先精确匹配（左列命中直接返回，跳过右列）；
+        2. 精确未命中时，扫描整页 8 人做分级编辑距离容错，仅在整页存在唯一最优候选时返回，避免误点。
+        """
+        target_name = self._normalize_friend_name_text(name)
+        if not target_name:
+            return None, None
+
+        max_dist = self._max_fuzzy_distance(len(target_name))
+        fuzzy_candidates = []
+
+        for rule in (self.O_FRIEND_NAME_1, self.O_FRIEND_NAME_2):
+            boxed_results = rule.detect_and_ocr(self.device.image)
+            if not boxed_results:
+                continue
+            for result in boxed_results:
+                ocr_text = self._normalize_friend_name_text(result.ocr_text)
+                if not ocr_text:
+                    continue
+                if ocr_text == target_name:
+                    area = self._box_to_area(rule, result.box)
+                    logger.info(f'Exact match friend "{name}" in {rule.name} at {area}')
+                    return rule, area
+                if max_dist > 0 and abs(len(ocr_text) - len(target_name)) <= 1:
+                    dist = self._levenshtein_distance(ocr_text, target_name)
+                    if dist <= max_dist:
+                        fuzzy_candidates.append((dist, ocr_text, rule, self._box_to_area(rule, result.box)))
+
+        if fuzzy_candidates:
+            best_dist = min(item[0] for item in fuzzy_candidates)
+            best_matches = [item for item in fuzzy_candidates if item[0] == best_dist]
+            if len(best_matches) == 1:
+                dist, ocr_text, rule, area = best_matches[0]
+                logger.info(
+                    f'Fuzzy match friend "{name}" -> "{ocr_text}" (dist={dist}) in {rule.name} at {area}'
+                )
+                return rule, area
+            logger.warning(
+                f'[Invite] ambiguous fuzzy matches for "{name}": {[item[1] for item in best_matches]}, skip'
+            )
+
+        return None, None
 
     @staticmethod
     def _random_point_in_area(area: tuple[int, int, int, int]) -> tuple[int, int]:
@@ -518,13 +591,9 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
             if cur_cnt >= pre_cnt + 1:
                 logger.info(f'[Invite] friend "{name}" already selected (cur_cnt={cur_cnt}, pre_cnt={pre_cnt})')
                 return True
-            rule = self.O_FRIEND_NAME_1
-            select_area = self._find_exact_friend_area(rule, name)
+            rule, select_area = self._find_friend_area_on_page(name)
             if select_area is None:
-                rule = self.O_FRIEND_NAME_2
-                select_area = self._find_exact_friend_area(rule, name)
-            if select_area is None:
-                logger.info(f'[Invite] current page no exact friend "{name}"')
+                logger.info(f'[Invite] current page no match friend "{name}"')
                 return False
             click_x, click_y = self._random_point_in_area(select_area)
             logger.info(f'[Invite] click friend "{name}" attempt {attempt + 1}/{max_retry} at ({click_x}, {click_y}), pre_cnt={pre_cnt}')
@@ -677,19 +746,40 @@ class GeneralInvite(BaseTask, GeneralInviteAssets):
     def _select_auto_mode_friends(self, friend_class: list[str], friend_list: list[str], selected_set: set[str]) -> None:
         """
         自动遍历所有分类并尝试选择目标好友。
+        优先访问上次成功命中目标好友的分类页签（如跨区），减少无效扫描耗时。
         :param friend_class: 当前可用分类列表
         :param friend_list: 目标好友名称列表
         :param selected_set: 已成功选中的好友集合（原地更新）
         :return:
         """
-        for index in range(len(friend_class)):
+        class_cache = getattr(self, '_last_friend_class_map', None)
+        if class_cache is None:
+            class_cache = {}
+            self._last_friend_class_map = class_cache
+
+        preferred_indices = []
+        for name in friend_list:
+            if name in selected_set:
+                continue
+            cached_cls = class_cache.get(name)
+            if cached_cls and cached_cls in friend_class:
+                idx = friend_class.index(cached_cls)
+                if idx not in preferred_indices:
+                    preferred_indices.append(idx)
+        ordered_indices = preferred_indices + [i for i in range(len(friend_class)) if i not in preferred_indices]
+
+        for index in ordered_indices:
             if len(selected_set) == len(friend_list):
                 break
             self._switch_friend_class(index)
             sleep(0.5)
             self.wait_until_disappear(self.I_I_LOAD, timeout=5)
-            logger.info(f'Now find friend in {friend_class[index]}')
+            current_class = friend_class[index]
+            logger.info(f'Now find friend in {current_class}')
+            before_selected = set(selected_set)
             self._select_current_page_friends(friend_list, selected_set)
+            for newly_selected in selected_set - before_selected:
+                class_cache[newly_selected] = current_class
 
     def _confirm_invite_and_validate(self, selected_set: set[str], friend_list: list[str], confirm_rule: RuleImage = None) -> bool:
         """
