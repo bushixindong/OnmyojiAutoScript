@@ -306,48 +306,44 @@ class Scales(Buy, MallNavbar):
         if not self.appear(self.I_SCA_PICTURE_BOOK):
             logger.warning('Scales sea is not appear')
             return
-        # 检查剩余数量
-        remain_number = self.O_SCA_NUMBER_SEA.ocr(self.device.image)
-        if remain_number == 0:
-            logger.warning(f'The remaining purchase quantity of xx is {remain_number}')
-            return
-        if remain_number < buy_number:
-            buy_number = remain_number
-            logger.warning(f'Remaining purchase quantity is {remain_number}, buy_number is {buy_number}')
-        # 检查钱是否够
-        current_money = self.O_SCA_RES_SEA.ocr(self.device.image)
-        if not isinstance(current_money, int):
-            logger.warning('OCR error')
-            return
-        money_enough = current_money >= 200*buy_number
-        if not money_enough:
-            logger.warning('Scales sea money is not enough')
-            # 判断够不够买2个
-            if current_money < 400:
-                logger.warning('Scales sea money can not buy two')
+        # 每轮购买前重新检查剩余数量与余额，兼容单次拉满可买全部的新版本
+        remaining_to_buy = buy_number
+        while remaining_to_buy > 0:
+            self.screenshot()
+            remain_number = self.O_SCA_NUMBER_SEA.ocr(self.device.image)
+            if remain_number <= 0:
+                logger.info(f'Scales sea remaining purchase quantity is {remain_number}, done')
                 return
-            buy_number = current_money // 200
-        # 购买# 一次最多可以买10个所以要分开来
-        logger.info(f'Scales sea buy {buy_number}')
-        if buy_number >= 10:
-            buy_cycles_number = buy_number // 10
-            buy_res_number = buy_number % 10
-        else:
-            buy_cycles_number = None
-            buy_res_number = buy_number
-        if buy_cycles_number:
-            for i in range(buy_cycles_number):
-                if self.config.rich_man.scales.enable_book_auto:
-                    self._scales_buy_more(self.I_SCA_PICTURE_BOOK)
-                else:
-                    self._scales_buy_sea_more(self.I_SCA_PICTURE_BOOK)
-                time.sleep(0.5)
-        if buy_res_number and buy_res_number >= 2:
+            current_money = self.O_SCA_RES_SEA.ocr(self.device.image)
+            if not isinstance(current_money, int):
+                logger.warning('OCR error')
+                return
+            max_affordable = current_money // 200
+            if max_affordable <= 0:
+                logger.warning(f'Scales sea money is not enough: {current_money}')
+                return
+            max_possible = min(remain_number, max_affordable)
+            need_buy = min(remaining_to_buy, max_possible)
+            # 当本轮目标等于当前可买上限时直接拉满，否则按目标数量购买
+            buy_arg = None if need_buy >= max_possible else need_buy
+            logger.info(
+                f'Scales sea buy target={need_buy} (remain={remain_number}, money={current_money}, arg={buy_arg})'
+            )
             if self.config.rich_man.scales.enable_book_auto:
-                self._scales_buy_more(self.I_SCA_PICTURE_BOOK, buy_res_number)
+                self._scales_buy_more(self.I_SCA_PICTURE_BOOK, buy_arg)
             else:
-                self._scales_buy_sea_more(self.I_SCA_PICTURE_BOOK, buy_res_number)
+                self._scales_buy_sea_more(self.I_SCA_PICTURE_BOOK, buy_arg)
             time.sleep(0.5)
+
+            self.screenshot()
+            new_remain = self.O_SCA_NUMBER_SEA.ocr(self.device.image)
+            bought = remain_number - new_remain
+            if bought <= 0:
+                logger.warning(
+                    f'Scales sea remain did not decrease ({remain_number} -> {new_remain}), stop to avoid loop'
+                )
+                return
+            remaining_to_buy -= bought
 
 
 if __name__ == '__main__':

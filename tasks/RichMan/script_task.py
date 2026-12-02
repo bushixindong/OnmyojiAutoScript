@@ -8,6 +8,7 @@ from module.logger import logger
 from module.exception import TaskEnd
 
 
+from tasks.GameUi.page import page_main
 from tasks.RichMan.assets import RichManAssets
 from tasks.RichMan.config import RichMan
 from tasks.RichMan.mall.mall import Mall
@@ -28,6 +29,8 @@ class ScriptTask(Mall, Guild, ThousandThings, Shrine):
         self.execute_guild(con.guild_store)
         # 商店
         self.execute_mall()
+        # 返回庭院
+        self.goto_page(page_main)
 
         self.set_next_run(task='RichMan', success=True, finish=False)
         raise TaskEnd('RichMan')

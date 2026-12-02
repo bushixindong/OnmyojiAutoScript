@@ -79,5 +79,32 @@
     "method": "Template matching",
     "threshold": 0.8,
     "description": "寮商店标志"
+  },
+  {
+    "itemName": "guild_white",
+    "imageName": "guild_guild_white.png",
+    "roiFront": "783,388,93,84",
+    "roiBack": "198,129,854,489",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "三星白蛋"
+  },
+  {
+    "itemName": "guild_exp",
+    "imageName": "guild_guild_exp.png",
+    "roiFront": "556,389,93,84",
+    "roiBack": "198,129,854,489",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "4星经验手札"
+  },
+  {
+    "itemName": "guild_souls",
+    "imageName": "guild_guild_souls.png",
+    "roiFront": "332,303,93,84",
+    "roiBack": "198,129,854,489",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "随机六星御魂"
   }
 ]

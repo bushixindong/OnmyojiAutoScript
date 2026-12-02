@@ -4,9 +4,18 @@
 from datetime import timedelta, datetime
 from pydantic import BaseModel, Field
 
-from tasks.Component.config_scheduler import Scheduler
-from tasks.Component.config_base import ConfigBase, DateTime, dynamic_hide
+from tasks.Component.config_scheduler import Scheduler as BaseScheduler
+from tasks.Component.config_base import ConfigBase, DateTime, TimeDelta, dynamic_hide
 from tasks.Utils.config_enum import DemonClass
+
+
+class Scheduler(BaseScheduler):
+    success_interval: TimeDelta = Field(
+        default=TimeDelta(days=7), description='success_interval_help'
+    )
+    failure_interval: TimeDelta = Field(
+        default=TimeDelta(days=7), description='failure_interval_help'
+    )
 
 
 class ThousandThings(BaseModel):
@@ -103,6 +112,9 @@ class GuildStore(BaseModel):
     mystery_amulet: bool = Field(title='Mystery Amulet', default=False)
     black_daruma_scrap: bool = Field(title='Black Daruma Scrap', default=False)
     skin_ticket: int = Field(title='Skin Ticket', default=0, description='skin_ticket_help')
+    white_daruma: bool = Field(title='奉为达摩', default=False)
+    exp_book_medium: bool = Field(title='经验手札·中', default=False)
+    random_soul: bool = Field(title='随机六星御魂', default=False)
 
 
 class RichMan(ConfigBase):
