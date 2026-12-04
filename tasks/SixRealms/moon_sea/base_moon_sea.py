@@ -22,19 +22,32 @@ class BaseMoonSea(GeneralBattle, SixRealmsCommon):
         self.last_remain_turns = 20
         self.run_trace = []
         pages.page_battle = self.navigator.resolve_page(pages.page_battle)
-        pages.page_battle.recognizer = pages.any_of(self.I_BOSS_SKIP, pages.page_battle.recognizer)
+        if not hasattr(pages.page_battle, '_sr_orig_recognizer'):
+            pages.page_battle._sr_orig_recognizer = pages.page_battle.recognizer
+        pages.page_battle.recognizer = pages.any_of(self.I_BOSS_SKIP, pages.page_battle._sr_orig_recognizer)
         pages.page_battle_result = self.navigator.resolve_page(pages.page_battle_result)
+        if not hasattr(pages.page_battle_result, '_sr_orig_recognizer'):
+            pages.page_battle_result._sr_orig_recognizer = pages.page_battle_result.recognizer
         pages.page_battle_result.recognizer = pages.any_of(
             self.I_BOSS_BATTLE_AGAIN, self.I_BOSS_BATTLE_GIVEUP,
             self.I_SELECT_3, self.I_SKILL_REFRESH,
             self.I_UI_CONFIRM_SAMLL, self.I_UI_NEW_CONFIRM, self.I_UI_CONFIRM,
-            pages.page_battle_result.recognizer,
+            pages.page_battle_result._sr_orig_recognizer,
         )
         pages.page_reward = self.navigator.resolve_page(pages.page_reward)
+        if not hasattr(pages.page_reward, '_sr_orig_recognizer'):
+            pages.page_reward._sr_orig_recognizer = pages.page_reward.recognizer
         pages.page_reward.recognizer = pages.any_of(self.I_COIN, self.I_SR_DOUBLE_REWARD_USE,
-                                                    self.I_SR_DOUBLE_REWARD_CANCEL, self.I_BOSS_GET_EXP,
-                                                    self.I_BOSS_SHARE, self.I_BOSS_SHUTU, self.I_MS_SKILL_UNLOCK,
-                                                    pages.page_reward.recognizer)
+                                                    self.I_SR_DOUBLE_REWARD_CANCEL, self.I_SR_CHECK_BUY_BOX,
+                                                    self.I_BOSS_GET_EXP, self.I_BOSS_SHARE,
+                                                    self.I_BOSS_SHUTU, self.I_MS_SKILL_UNLOCK,
+                                                    pages.page_reward._sr_orig_recognizer)
+
+    def after_run(self):
+        for page in (pages.page_battle, pages.page_battle_result, pages.page_reward):
+            resolved = self.navigator.resolve_page(page)
+            if hasattr(resolved, '_sr_orig_recognizer'):
+                resolved.recognizer = resolved._sr_orig_recognizer
 
     def _handle_in_battle(self, context: BattleContext, config: GeneralBattleConfig) -> BattleAction:
         if self.appear_then_click(self.I_BOSS_SKIP, interval=0.8):
@@ -43,6 +56,11 @@ class BaseMoonSea(GeneralBattle, SixRealmsCommon):
 
     def _handle_result(self, context: BattleContext, config: GeneralBattleConfig) -> BattleAction:
         context.reward_no_battle_ts = None
+        # 万相赐福购买弹窗带确定/取消按钮，优先取消，防止误点确定去购买
+        if self.appear(self.I_SR_CHECK_BUY_BOX):
+            self.appear_then_click(self.I_SR_NOT_TIP, interval=1.5)
+            self.appear_then_click(self.I_UI_CANCEL, interval=1.5)
+            return BattleAction.CONTINUE
         # 打输了, 直接放弃
         if self.appear(self.I_BOSS_BATTLE_GIVEUP):
             context.is_win = False
@@ -94,8 +112,9 @@ class BaseMoonSea(GeneralBattle, SixRealmsCommon):
         if not context.is_win and self.appear_then_click(self.I_SR_DOUBLE_REWARD_CANCEL, interval=1.5):
             return BattleAction.CONTINUE
         if self.appear(self.I_SR_CHECK_BUY_BOX): # 是否前往购买万相赐福
-            if self.appear_then_click(self.I_SR_NOT_TIP, interval=1.5) and self.appear_then_click(self.I_UI_CANCEL):
-                return BattleAction.CONTINUE
+            self.appear_then_click(self.I_SR_NOT_TIP, interval=1.5)
+            self.appear_then_click(self.I_UI_CANCEL, interval=1.5)
+            return BattleAction.CONTINUE
         if self.appear(self.I_COIN, interval=2):
             self.coin_num += self.get_coin_num(self.I_COIN)
             logger.info(f'Current coin: {self.coin_num}')

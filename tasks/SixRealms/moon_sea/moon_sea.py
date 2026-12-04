@@ -44,30 +44,36 @@ class MoonSea(BaseMoonSea):
     def run(self):
         self.before_run()
         logger.hr('Moon Sea', 1)
-        while True:
-            self.screenshot()
-            current_page = self.get_current_page()
-            if current_page is None:
-                time.sleep(0.5)
-                continue
-            handle = self.ms_page_handle_dict.get(current_page, None)
-            if handle is None:
-                self.goto_page(pages.page_moon_sea)
-                continue
-            try:
-                handle()
-            except TaskEnd:
-                break
+        try:
+            while True:
+                self.screenshot()
+                current_page = self.get_current_page()
+                if current_page is None:
+                    time.sleep(0.5)
+                    continue
+                handle = self.ms_page_handle_dict.get(current_page, None)
+                if handle is None:
+                    self.goto_page(pages.page_moon_sea)
+                    continue
+                try:
+                    handle()
+                except TaskEnd:
+                    break
+        finally:
+            self.after_run()
         logger.info('Moon Sea task ended')
 
     def run_on_ms_reward(self):
         """外层主循环遇到结算/奖励弹窗时，优先处理双倍/万相赐福等模态弹窗，再点空白处领奖"""
-        if self.appear_then_click(self.I_SR_DOUBLE_REWARD_CANCEL, interval=1.5):
-            return
         if self.appear(self.I_SR_CHECK_BUY_BOX):
             self.appear_then_click(self.I_SR_NOT_TIP, interval=1.5)
-            if self.appear_then_click(self.I_UI_CANCEL, interval=1.5):
+            self.appear_then_click(self.I_UI_CANCEL, interval=1.5)
+            return
+        if self.appear(self.I_BOSS_SHUTU):
+            if self.appear_then_click(self.I_SR_DOUBLE_REWARD_USE, interval=1.5):
                 return
+        elif self.appear_then_click(self.I_SR_DOUBLE_REWARD_CANCEL, interval=1.5):
+            return
         if self.click_ui_confirm(interval=1.5):
             return
         self.click(pages.random_click(), interval=1.2)
@@ -140,7 +146,11 @@ class MoonSea(BaseMoonSea):
     def run_on_ms_challenge(self):
         """月之海挑战界面"""
         if self.enter_battle(self.I_BATTLE_FIRE):
-            self.run_general_battle(battle_key="normal", exit_matcher=pages.page_ms_main)
+            win = self.run_general_battle(battle_key="normal", exit_matcher=pages.page_ms_main)
+            self.screenshot()
+            if self.get_current_page() == pages.page_moon_sea:
+                logger.info(f'[SixRealmsResult] {"win" if win else "lose"}')
+                raise TaskEnd
 
     def run_on_ms_store(self):
         """宁息商店"""
