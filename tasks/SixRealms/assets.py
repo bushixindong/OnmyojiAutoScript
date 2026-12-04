@@ -333,3 +333,50 @@ class SixRealmsAssets:
 	I_SR_CHECK_BUY_BOX = RuleImage(roi_front=(484,290,295,47), roi_back=(405,230,467,255), threshold=0.8, method="Template matching", file="./tasks/SixRealms/sr/sr_sr_check_buy_box.png")
 	# 不再提醒
 	I_SR_NOT_TIP = RuleImage(roi_front=(564,343,37,37), roi_back=(405,230,467,255), threshold=0.8, method="Template matching", file="./tasks/SixRealms/sr/sr_sr_not_tip.png")
+	# ----------------净佛刹----------------
+	# 净佛刹入口开启按钮
+	I_PBR_START = RuleImage(roi_front=(1128,578,108,102), roi_back=(1080,540,190,170), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_start.png")
+	# 净佛刹入口继续按钮
+	I_PBR_CONTINUE = RuleImage(roi_front=(1126,578,108,102), roi_back=(1080,540,190,170), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_continue.png")
+	# 试炼式神确认按钮
+	I_PBR_START_CONFIRM = RuleImage(roi_front=(1128,575,110,105), roi_back=(1080,540,190,170), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_start_confirm.png")
+	# 阵容确认开启按钮
+	I_PBR_START_CONFIRM2 = RuleImage(roi_front=(1128,568,110,110), roi_back=(1080,535,190,175), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_start_confirm2.png")
+	# 选择法器标题
+	I_PBR_WEAPON_TITLE = RuleImage(roi_front=(468,46,360,68), roi_back=(400,20,480,120), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_weapon_title.png")
+	# 选择中间法器(破邪弓)
+	I_PBR_WEAPON_SELECT = RuleImage(roi_front=(595,606,94,38), roi_back=(550,580,190,90), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_weapon_select.png")
+	# 净佛刹主界面左上标题
+	I_PBR_CHECK_MAIN = RuleImage(roi_front=(92,24,118,42), roi_back=(60,10,180,75), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_check_main.png")
+	# 主界面鏖战之屿
+	I_PBR_LAND_FIRE = RuleImage(roi_front=(368,374,32,62), roi_back=(120,160,1040,420), threshold=0.75, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_land_fire.png")
+	# 主界面神秘之屿
+	I_PBR_LAND_MYSTERY = RuleImage(roi_front=(642,390,32,64), roi_back=(120,160,1040,420), threshold=0.75, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_land_mystery.png")
+	# 主界面淬炼之屿
+	I_PBR_LAND_TEMPER = RuleImage(roi_front=(640,366,28,100), roi_back=(120,160,1040,420), threshold=0.75, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_land_temper.png")
+	# 主界面混沌之屿
+	I_PBR_LAND_CHAOS = RuleImage(roi_front=(370,382,32,66), roi_back=(120,160,1040,420), threshold=0.75, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_land_chaos.png")
+	# 主界面宁息之屿
+	I_PBR_LAND_SHOP = RuleImage(roi_front=(644,420,32,66), roi_back=(120,160,1040,420), threshold=0.75, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_land_shop.png")
+	# 鏖战之屿左上标题
+	I_PBR_BATTLE_TITLE = RuleImage(roi_front=(90,24,152,42), roi_back=(60,10,210,75), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_battle_title.png")
+	# 小怪挑战按钮
+	I_PBR_BATTLE_FIRE = RuleImage(roi_front=(1124,576,108,100), roi_back=(1080,540,190,170), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_battle_fire.png")
+	# 战后选技能刷新按钮
+	I_PBR_SKILL_REFRESH = RuleImage(roi_front=(1174,610,74,74), roi_back=(1140,580,135,130), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_skill_refresh.png")
+	# 神秘之屿左上标题
+	I_PBR_MYSTERY_TITLE = RuleImage(roi_front=(90,24,152,42), roi_back=(60,10,210,75), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_mystery_title.png")
+	# 混沌之屿左上标题
+	I_PBR_CHAOS_TITLE = RuleImage(roi_front=(90,24,152,42), roi_back=(60,10,210,75), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_chaos_title.png")
+	# 混沌之屿精英标识
+	I_PBR_CHAOS_ELITE = RuleImage(roi_front=(612,190,46,56), roi_back=(560,150,160,130), threshold=0.78, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_chaos_elite.png")
+	# 淬炼之屿左上标题
+	I_PBR_TEMPER_TITLE = RuleImage(roi_front=(90,24,152,42), roi_back=(60,10,210,75), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_temper_title.png")
+	# 淬炼之屿离开按钮
+	I_PBR_TEMPER_EXIT = RuleImage(roi_front=(1180,622,74,82), roi_back=(1140,590,135,125), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_temper_exit.png")
+	# 宁息之屿左上标题
+	I_PBR_SHOP_TITLE = RuleImage(roi_front=(90,24,152,42), roi_back=(60,10,210,75), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_shop_title.png")
+	# 破魔伏诛BOSS战标题
+	I_PBR_BOSS_TITLE = RuleImage(roi_front=(90,24,152,42), roi_back=(60,10,210,75), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_boss_title.png")
+	# BOSS挑战按钮
+	I_PBR_BOSS_FIRE = RuleImage(roi_front=(1120,582,108,102), roi_back=(1080,545,190,170), threshold=0.8, method="Template matching", file="./tasks/SixRealms/pure_buddha_realm/pbr/pbr_pbr_boss_fire.png")

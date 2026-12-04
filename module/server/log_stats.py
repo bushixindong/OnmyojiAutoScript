@@ -36,6 +36,7 @@ _SIX_REALMS_TITLE = "SIXREALMS"
 _SIX_REALMS_TASK_NAMES = {
     "MOONSEA": "MoonSea",
     "PEACOCKKINGDOM": "PeacockKingdom",
+    "PUREBUDDHAREALM": "PureBuddhaRealm",
 }
 
 
@@ -70,6 +71,9 @@ class RuntimeState:
 class HistoricalStatsCacheEntry:
     expires_at: datetime
     payload: dict[str, Any]
+
+
+_RUNTIME_IDLE_GAP_SECONDS = 300.0
 
 
 class LogStatsParser:
@@ -318,6 +322,15 @@ class LogStatsParser:
 
     def _consume_runtime_timestamp(self, ts: datetime) -> None:
         runtime = self.runtime
+        if runtime.region_last is not None and (ts - runtime.region_last).total_seconds() > _RUNTIME_IDLE_GAP_SECONDS:
+            seg_start = runtime.session_start if runtime.saw_start_boundary else runtime.pre_start_first
+            runtime.total_duration = self._append_duration(runtime.total_duration, seg_start, runtime.region_last)
+            if runtime.saw_start_boundary:
+                runtime.session_start = ts
+            else:
+                runtime.pre_start_first = ts
+            runtime.region_last = ts
+            return
         runtime.region_last = ts
         if not runtime.saw_start_boundary:
             if runtime.pre_start_first is None:
@@ -334,14 +347,21 @@ class LogStatsParser:
         self._six_realms_last_time = ts
 
     def _handle_task_ended(self, title: str) -> None:
-        if not self._six_realms_active or self._active_task is None:
+        if self._active_task is None:
             return
         norm = self._normalize_title(title)
+        if self._six_realms_active:
+            if norm == self._normalize_title(self._active_task.name):
+                self._close_active_battle()
+            elif norm == _SIX_REALMS_TITLE:
+                # SixRealms 外层结束但子任务未正常打出 task ended（如异常中断）
+                self._close_active_battle()
+                self._close_active_task()
+                self._reset_six_realms_state()
+            return
         if norm == self._normalize_title(self._active_task.name):
             self._close_active_battle()
-        elif norm == _SIX_REALMS_TITLE:
-            # SixRealms 外层结束但子任务未正常打出 task ended（如异常中断）
-            self._close_active_battle()
+            self._close_active_task()
 
     def _close_active_battle(self, is_eof: bool = False) -> None:
         if self._active_task is None or self._active_battle is None:
@@ -460,7 +480,7 @@ class LogStatsParser:
         if runtime.saw_start_boundary:
             total_duration = self._append_duration(runtime.total_duration, runtime.session_start, runtime.region_last)
         else:
-            total_duration = self._append_duration(0.0, runtime.pre_start_first, runtime.region_last)
+            total_duration = self._append_duration(runtime.total_duration, runtime.pre_start_first, runtime.region_last)
         return round(total_duration, 3)
 
     @staticmethod

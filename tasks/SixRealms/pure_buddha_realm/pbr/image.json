@@ -1,0 +1,209 @@
+[
+  {
+    "itemName": "pbr_start",
+    "imageName": "pbr_pbr_start.png",
+    "roiFront": "1128,578,108,102",
+    "roiBack": "1080,540,190,170",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "净佛刹入口开启按钮"
+  },
+  {
+    "itemName": "pbr_start_confirm",
+    "imageName": "pbr_pbr_start_confirm.png",
+    "roiFront": "1128,575,110,105",
+    "roiBack": "1080,540,190,170",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "试炼式神确认按钮"
+  },
+  {
+    "itemName": "pbr_start_confirm2",
+    "imageName": "pbr_pbr_start_confirm2.png",
+    "roiFront": "1128,568,110,110",
+    "roiBack": "1080,535,190,175",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "阵容确认开启按钮"
+  },
+  {
+    "itemName": "pbr_weapon_title",
+    "imageName": "pbr_pbr_weapon_title.png",
+    "roiFront": "468,46,360,68",
+    "roiBack": "400,20,480,120",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "选择法器标题"
+  },
+  {
+    "itemName": "pbr_weapon_select",
+    "imageName": "pbr_pbr_weapon_select.png",
+    "roiFront": "595,606,94,38",
+    "roiBack": "550,580,190,90",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "选择中间法器(破邪弓)"
+  },
+  {
+    "itemName": "pbr_check_main",
+    "imageName": "pbr_pbr_check_main.png",
+    "roiFront": "92,24,118,42",
+    "roiBack": "60,10,180,75",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "净佛刹主界面左上标题"
+  },
+  {
+    "itemName": "pbr_land_fire",
+    "imageName": "pbr_pbr_land_fire.png",
+    "roiFront": "368,374,32,62",
+    "roiBack": "120,160,1040,420",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "主界面鏖战之屿"
+  },
+  {
+    "itemName": "pbr_land_mystery",
+    "imageName": "pbr_pbr_land_mystery.png",
+    "roiFront": "642,390,32,64",
+    "roiBack": "120,160,1040,420",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "主界面神秘之屿"
+  },
+  {
+    "itemName": "pbr_land_temper",
+    "imageName": "pbr_pbr_land_temper.png",
+    "roiFront": "640,366,28,100",
+    "roiBack": "120,160,1040,420",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "主界面淬炼之屿"
+  },
+  {
+    "itemName": "pbr_battle_title",
+    "imageName": "pbr_pbr_battle_title.png",
+    "roiFront": "90,24,152,42",
+    "roiBack": "60,10,210,75",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "鏖战之屿左上标题"
+  },
+  {
+    "itemName": "pbr_battle_fire",
+    "imageName": "pbr_pbr_battle_fire.png",
+    "roiFront": "1124,576,108,100",
+    "roiBack": "1080,540,190,170",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "小怪挑战按钮"
+  },
+  {
+    "itemName": "pbr_skill_refresh",
+    "imageName": "pbr_pbr_skill_refresh.png",
+    "roiFront": "1174,610,74,74",
+    "roiBack": "1140,580,135,130",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "战后选技能刷新按钮"
+  },
+  {
+    "itemName": "pbr_mystery_title",
+    "imageName": "pbr_pbr_mystery_title.png",
+    "roiFront": "90,24,152,42",
+    "roiBack": "60,10,210,75",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "神秘之屿左上标题"
+  },
+  {
+    "itemName": "pbr_chaos_title",
+    "imageName": "pbr_pbr_chaos_title.png",
+    "roiFront": "90,24,152,42",
+    "roiBack": "60,10,210,75",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "混沌之屿左上标题"
+  },
+  {
+    "itemName": "pbr_chaos_elite",
+    "imageName": "pbr_pbr_chaos_elite.png",
+    "roiFront": "612,190,46,56",
+    "roiBack": "560,150,160,130",
+    "method": "Template matching",
+    "threshold": 0.78,
+    "description": "混沌之屿精英标识"
+  },
+  {
+    "itemName": "pbr_temper_title",
+    "imageName": "pbr_pbr_temper_title.png",
+    "roiFront": "90,24,152,42",
+    "roiBack": "60,10,210,75",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "淬炼之屿左上标题"
+  },
+  {
+    "itemName": "pbr_temper_exit",
+    "imageName": "pbr_pbr_temper_exit.png",
+    "roiFront": "1180,622,74,82",
+    "roiBack": "1140,590,135,125",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "淬炼之屿离开按钮"
+  },
+  {
+    "itemName": "pbr_shop_title",
+    "imageName": "pbr_pbr_shop_title.png",
+    "roiFront": "90,24,152,42",
+    "roiBack": "60,10,210,75",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "宁息之屿左上标题"
+  },
+  {
+    "itemName": "pbr_boss_title",
+    "imageName": "pbr_pbr_boss_title.png",
+    "roiFront": "90,24,152,42",
+    "roiBack": "60,10,210,75",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "破魔伏诛BOSS战标题"
+  },
+  {
+    "itemName": "pbr_boss_fire",
+    "imageName": "pbr_pbr_boss_fire.png",
+    "roiFront": "1120,582,108,102",
+    "roiBack": "1080,545,190,170",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "BOSS挑战按钮"
+  },
+  {
+    "itemName": "pbr_land_chaos",
+    "imageName": "pbr_pbr_land_chaos.png",
+    "roiFront": "370,382,32,66",
+    "roiBack": "120,160,1040,420",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "主界面混沌之屿"
+  },
+  {
+    "itemName": "pbr_land_shop",
+    "imageName": "pbr_pbr_land_shop.png",
+    "roiFront": "644,420,32,66",
+    "roiBack": "120,160,1040,420",
+    "method": "Template matching",
+    "threshold": 0.75,
+    "description": "主界面宁息之屿"
+  },
+  {
+    "itemName": "pbr_continue",
+    "imageName": "pbr_pbr_continue.png",
+    "roiFront": "1126,578,108,102",
+    "roiBack": "1080,540,190,170",
+    "method": "Template matching",
+    "threshold": 0.8,
+    "description": "净佛刹入口继续按钮"
+  }
+]

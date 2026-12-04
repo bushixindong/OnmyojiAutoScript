@@ -156,6 +156,8 @@
     testUseV6: document.getElementById("testUseV6"),
     saveImageBtn: document.getElementById("saveImageBtn"),
     saveRulesBtn: document.getElementById("saveRulesBtn"),
+    autoRoiBackBtn: document.getElementById("autoRoiBackBtn"),
+    saveAndCropBtn: document.getElementById("saveAndCropBtn"),
   };
 
   function getRuleSchema(type = state.ruleType) {
@@ -2409,6 +2411,59 @@
     }
   }
 
+  function autoExpandRoiBack(pad = 25) {
+    const rule = getCurrentRule();
+    if (!rule) {
+      throw new Error("请先选择规则项");
+    }
+    syncRoiToRule();
+    const parts = String(rule.roiFront || "").split(",").map((v) => Math.round(Number(v.trim())));
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) {
+      throw new Error("当前 roiFront 格式无效");
+    }
+    const maxW = Number(state.imageWidth || 1280);
+    const maxH = Number(state.imageHeight || 720);
+    const [fx, fy, fw, fh] = parts;
+    const x1 = Math.max(0, fx - pad);
+    const y1 = Math.max(0, fy - pad);
+    const x2 = Math.min(maxW, fx + fw + pad);
+    const y2 = Math.min(maxH, fy + fh + pad);
+    const back = `${x1},${y1},${Math.max(1, x2 - x1)},${Math.max(1, y2 - y1)}`;
+    if (state.ruleType === "list") {
+      state.listMeta.roiBack = back;
+    } else {
+      rule.roiBack = back;
+    }
+    applyBoxFromRoi(el.roiBack, back);
+    el.roiBackValue.value = back;
+    markDirty();
+    showMessage(`已按 roiFront 自动扩出 roiBack (±${pad}px): ${back}`, "ok");
+  }
+
+  async function saveAndCropRule() {
+    const { ok, result } = await persistRules();
+    const assetsFile = String(result.assets_file || "").trim();
+    if (!ok) {
+      const targetText = assetsFile ? `，目标文件: ${assetsFile}` : "";
+      showMessage(`规则已保存，但 assets.py 生成失败: ${result.error || "未知错误"}${targetText}`, "error");
+      return;
+    }
+    const canCrop = !el.saveImageBtn.classList.contains("hidden") && Boolean(state.currentImageId);
+    if (canCrop) {
+      await saveImageCrop();
+    }
+    const canTest = !el.testRuleBtn.classList.contains("hidden") && Boolean(state.currentImageId);
+    if (canTest) {
+      if (state.testOverlayActive) {
+        clearTestOverlay();
+      }
+      await testCurrentRule();
+    } else {
+      const suffix = assetsFile ? `，已生成 ${assetsFile}` : "";
+      showMessage(`已完成保存${canCrop ? "+裁剪" : ""}${suffix}`, "ok");
+    }
+  }
+
   async function saveRules() {
     const { ok, result } = await persistRules();
     const assetsFile = String(result.assets_file || "").trim();
@@ -3003,6 +3058,18 @@
     el.testRuleBtn.addEventListener("click", withError(testCurrentRule));
     el.saveImageBtn.addEventListener("click", withError(saveImageCrop));
     el.saveRulesBtn.addEventListener("click", withError(saveRules));
+    if (el.autoRoiBackBtn) {
+      el.autoRoiBackBtn.addEventListener("click", withError(() => autoExpandRoiBack(25)));
+    }
+    if (el.saveAndCropBtn) {
+      el.saveAndCropBtn.addEventListener("click", withError(saveAndCropRule));
+    }
+    window.addEventListener("keydown", (event) => {
+      if ((event.ctrlKey || event.metaKey) && String(event.key || "").toLowerCase() === "s") {
+        event.preventDefault();
+        withError(saveAndCropRule)();
+      }
+    });
     el.clearOutputBtn.addEventListener("click", clearOutput);
 
     if (el.stageFitBtn) {
