@@ -1,6 +1,8 @@
 import time
 from typing import Callable
 
+from module.atom.click import RuleClick
+from module.atom.ocr import RuleOcr
 from module.base.timer import Timer
 from module.exception import TaskEnd
 from module.logger import logger
@@ -11,6 +13,15 @@ import tasks.SixRealms.pure_buddha_realm.page as pages
 
 class PureBuddhaRealm(BasePureBuddhaRealm):
     """六道之门 · 净佛刹（速通流）"""
+
+    O_PBR_INIT_BUFF = RuleOcr(
+        roi=(100, 220, 1080, 120),
+        area=(100, 220, 1080, 120),
+        mode="Full",
+        method="Default",
+        keyword="大妖威势",
+        name="pbr_init_buff",
+    )
 
     def _default_detect_categories(self) -> set[str]:
         categories = super()._default_detect_categories()
@@ -102,8 +113,41 @@ class PureBuddhaRealm(BasePureBuddhaRealm):
         if self.appear_then_click(self.I_PBR_START, interval=1):
             return
 
+    def _pick_init_buff(self) -> bool:
+        """开局选 BUFF：优先识别并选择「大妖威势」（只扫标题行、取单个命中框），未命中时兜底选第一个"""
+        if not self.appear(self.I_MFIRST_SKILL):
+            return False
+        results = self.O_PBR_INIT_BUFF.detect_and_ocr(self.device.image)
+        roi_x, roi_y = self.O_PBR_INIT_BUFF.roi[0], self.O_PBR_INIT_BUFF.roi[1]
+        target_cx = None
+        matched_text = None
+        for kw in ('大妖威势', '大妖威能', '大妖', '威势'):
+            for item in results:
+                txt = str(getattr(item, 'ocr_text', '') or '').strip()
+                if kw in txt:
+                    box = item.box
+                    x1 = float(box[0, 0]) + roi_x
+                    x2 = float(box[1, 0]) + roi_x
+                    target_cx = int((x1 + x2) / 2)
+                    matched_text = txt
+                    break
+            if target_cx is not None:
+                break
+        if target_cx is not None:
+            btn_x = max(120, min(1060, target_cx - 45))
+            logger.info(f'[PureBuddhaRealm] Detected init buff "{matched_text}" at cx={target_cx}, click x={btn_x + 45}')
+            btn = RuleClick(
+                roi_front=(btn_x, 582, 90, 32),
+                roi_back=(btn_x, 582, 90, 32),
+                name='pbr_init_buff_dayao',
+            )
+            self.click(btn, interval=1.5)
+            return True
+        logger.warning('[PureBuddhaRealm] "大妖威势" not found in buff titles, fallback to first buff')
+        return self.appear_then_click(self.I_MFIRST_SKILL, interval=1.5)
+
     def run_on_pbr_prepare(self):
-        """开局准备流程：试炼式神确认 -> 阵容开启 -> 选法器 -> 选初始技能"""
+        """开局准备流程：试炼式神确认 -> 阵容开启 -> 选法器 -> 选初始 BUFF（大妖威能）"""
         if self.click_ui_confirm(interval=1.5):
             return
         if self.appear_then_click(self.I_PBR_START_CONFIRM, interval=1.5):
@@ -112,7 +156,7 @@ class PureBuddhaRealm(BasePureBuddhaRealm):
             return
         if self.appear(self.I_PBR_WEAPON_TITLE) and self.appear_then_click(self.I_PBR_WEAPON_SELECT, interval=1.5):
             return
-        if self.appear_then_click(self.I_MFIRST_SKILL, interval=1.5):
+        if self._pick_init_buff():
             return
 
     def run_on_pbr_main(self):
@@ -130,7 +174,7 @@ class PureBuddhaRealm(BasePureBuddhaRealm):
         """破魔伏诛 BOSS 挑战"""
         logger.hr('Pure Buddha Realm BOSS')
         if self.enter_battle(self.I_PBR_BOSS_FIRE, boss_unlock=self.I_PK_BOSS_UNLOCK, boss_lock=self.I_PK_BOSS_LOCK):
-            logger.info('Start Pure Buddha Realm boss battle')
+            logger.info('Start boss battle')
             boss_win = self.run_general_battle(battle_key='boss', exit_matcher=pages.page_pure_buddha_realm)
             logger.info(f'[SixRealmsResult] {"win" if boss_win else "lose"}')
             raise TaskEnd

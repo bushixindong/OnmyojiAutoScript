@@ -303,7 +303,7 @@ class LogStatsParser:
             if sr_matched:
                 self._six_realms_run_outcome = "win" if sr_matched.group("result").lower() == "win" else "boss_lose"
                 self._six_realms_in_boss = False
-            elif "Start boss battle" in message:
+            elif "Start boss battle" in message or "boss battle" in message.lower():
                 self._six_realms_in_boss = True
             elif self._six_realms_in_boss and self._six_realms_run_outcome is None:
                 br_matched = _BATTLE_RESULT_RE.search(message)
