@@ -898,6 +898,7 @@ class ChessHandOperationsMixin:
     def _find_best_shikigami_hand_card(
         self,
         excluded_names: set[str] | None = None,
+        active_names: set[str] | None = None,
     ) -> dict | None:
         """让阵容头像模板直接扫描整个手牌区，返回最左侧命中卡。"""
         excluded_names = excluded_names or set()
@@ -953,6 +954,26 @@ class ChessHandOperationsMixin:
         if not candidates:
             logger.debug('No deployable Chess lineup hand card detected')
             return None
+
+        # 未上场优先：手牌里同时有已在场式神的副本和未上场的阵容卡时，
+        # 先上未上场的卡以补齐阵容/激活羁绊，避免反复上已上场的高星副本。
+        # 只在存在未上场候选时收窄；若全是已上场副本（升星场景），保留全量。
+        prefer_undeployed = getattr(
+            getattr(getattr(self.config, 'chess', None), 'chess_config', None),
+            'prefer_undeployed_lineup',
+            True,
+        )
+        if prefer_undeployed and active_names:
+            fresh = [c for c in candidates if c['name'] not in active_names]
+            if fresh:
+                skipped = sorted({c['name'] for c in candidates} -
+                                 {c['name'] for c in fresh})
+                if skipped:
+                    logger.debug(
+                        'Prefer undeployed Chess lineup cards: '
+                        f'skip already-deployed={skipped}'
+                    )
+                candidates = fresh
 
         # 同名多张时优先保留高星（star 来自手牌勾玉边框识别），
         # 同星级再保留最左侧。原实现纯按位置取最左侧，导致手里有
@@ -1550,6 +1571,27 @@ class ChessHandOperationsMixin:
             getattr(self, '_player_deployed_positions', set())
         )
 
+        # "已在场"基准取三份信号并集，供未上场优先使用：
+        #   1) 运行时登记的名字；2) 已登记实际站位的名字；
+        #   3) 配置站位当前被占用（棋盘 OCR 兜底，防名单漏登记）。
+        # 部署循环每轮会刷新部署成功的名字，这里先建初始快照。
+        active_names = set(deployed_names) | set(
+            getattr(self, '_board_actual_positions', {})
+        )
+        prefer_undeployed = getattr(
+            getattr(getattr(self.config, 'chess', None), 'chess_config', None),
+            'prefer_undeployed_lineup',
+            True,
+        )
+        if prefer_undeployed:
+            board_slots = self._board_frame_scan(round_no=round_no)
+            if board_slots:
+                for name, set_index in self.shikigami_deploy_positions.items():
+                    pos = int(set_index)
+                    if (1 <= pos <= len(board_slots)
+                            and board_slots[pos - 1]['occupied']):
+                        active_names.add(name)
+
         # 已确认上阵的阵容式神在本局内保持登记。战斗动画、遮挡或勾玉
         # 模板单帧漏识别不能证明式神已经离场；若据此清除名称，会同时
         # 导致重复上阵和专属御魂失去目标。
@@ -1584,6 +1626,7 @@ class ChessHandOperationsMixin:
                         if attempts >= 2
                     }
                 ),
+                active_names=active_names,
             )
             if candidate is None:
                 logger.info(
@@ -1709,6 +1752,7 @@ class ChessHandOperationsMixin:
 
             deployed.append(candidate['name'])
             deployed_names.add(candidate['name'])
+            active_names.add(candidate['name'])
             self._board_lineup_names = deployed_names
             self._record_actual_lineup_position(
                 candidate['name'],

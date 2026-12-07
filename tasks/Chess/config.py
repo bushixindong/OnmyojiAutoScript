@@ -47,6 +47,11 @@ class ChessConfig(ConfigBase):
         description='同名式神在场上或手牌已达3星时，商店刷出该卡直接跳过，避免重复购买浪费金币。关闭则恢复原行为。',
     )
 
+    prefer_undeployed_lineup: bool = Field(
+        title='优先上阵未上场式神', default=True,
+        description='手牌里同时有已上场式神的高星副本和未上场的阵容卡时，优先上未上场的卡以激活羁绊、补齐阵容；只有全是已上场副本时才升星。关闭则恢复按星级/权重优先。',
+    )
+
     economy_reserve_healthy: int = Field(
         title='金币保留-血量健康', default=50, ge=0, le=200,
         description='血量≥60 时升级/刷新前保留的金币。默认 50（与上游一致）；调低可让金币更早投入升级，减少金币堆积。买卡不受此值限制。',
@@ -60,6 +65,11 @@ class ChessConfig(ConfigBase):
     economy_emergency_health: int = Field(
         title='紧急血量阈值', default=20, ge=1, le=100,
         description='血量低于此值时停止升级、只刷新商店。默认 20（与上游一致）。',
+    )
+
+    low_health_rush_health: int = Field(
+        title='残血激进刷新阈值', default=30, ge=0, le=100,
+        description='血量低于此值时把金币全部转化为战力：停止买经验、持续刷新商店购买预设阵容卡，直到金币不足或备阶段时间用尽。设为 0 关闭（回退到仅用紧急血量阈值）。默认 30。',
     )
 
     early_experience_purchase: bool = Field(
