@@ -1,8 +1,10 @@
 # This Python file uses the following encoding: utf-8
 # @author runhey
 # github https://github.com/runhey
+import re
 import time
 
+from module.base.timer import Timer
 from module.logger import logger
 
 from tasks.Component.Buy.buy import Buy
@@ -28,13 +30,41 @@ class Scales(Buy, MallNavbar):
         # 海国御魂
         self._scales_sea(con.picture_book_scrap, con.picture_book_rule)
 
-    def _scales_buy_confirm(self, start_click, number: int = None):
+    def _read_scales_digit(self, rule) -> int | None:
+        """读取秘卷屋顶栏货币余额：优先走文本检测+识别，避免宽黑底/边框被单行识别误读出前导数字（如 134 -> 1134）。"""
+        try:
+            detected = rule.detect_text(self.device.image)
+            digits = re.findall(r'\d+', str(detected or ''))
+            if digits:
+                value = int(''.join(digits))
+                logger.info(f'[{rule.name.upper()} detect] [{value}] (raw={detected!r})')
+                return value
+        except Exception as e:
+            logger.warning(f'[{rule.name.upper()} detect] fallback to digit ocr: {e}')
+        value = rule.ocr(self.device.image)
+        return value if isinstance(value, int) else None
+
+    def _close_buy_popup(self):
+        """尝试关闭未成交的购买确认弹窗，避免遮挡后续操作。"""
+        close_timer = Timer(5).start()
+        while not close_timer.reached():
+            self.screenshot()
+            if not self.appear(self.I_BUY_PLUS):
+                break
+            if self.click(self.C_BUY_CANCEL, interval=1):
+                continue
+
+    def _scales_buy_confirm(self, start_click, number: int = None) -> bool:
+        open_timer = Timer(15).start()
         while 1:
             self.screenshot()
             if self.appear(self.I_BUY_PLUS):
                 break
             if self.appear(self.I_SCA_SELECT_1) and self.appear(self.I_SCA_SELECT_2):
-                return
+                return True
+            if open_timer.reached():
+                logger.warning(f'Scales buy popup did not appear within 15s for {start_click.name}')
+                return False
             if self.appear_then_click(start_click, interval=1):
                 continue
         # 设置购买的数量
@@ -58,12 +88,15 @@ class Scales(Buy, MallNavbar):
 
                 if self.appear_then_click(self.I_BUY_ADD, interval=0.6):
                     continue
+        return True
 
-    def _scales_buy_more(self, start_click, number: int = None):
+    def _scales_buy_more(self, start_click, number: int = None) -> bool:
         # 重写
-        self._scales_buy_confirm(start_click, number)
+        if not self._scales_buy_confirm(start_click, number):
+            return False
 
-        # 购买确认
+        # 购买确认（限制最大点击次数，防止余额不足/弹窗未响应时盲点触发 Too many click）
+        buy_clicks = 0
         while 1:
             self.screenshot()
             if self.appear(self.I_SCA_SIX_STAR) or self.appear(self.I_SCA_REWARD):
@@ -77,18 +110,31 @@ class Scales(Buy, MallNavbar):
                         continue
                 # 收获购买的东西
                 logger.info('Scales get success')
-                break
+                return True
 
-            if self.click(self.C_BUY_MORE, interval=5):
+            if buy_clicks >= 3:
+                logger.warning('Scales buy confirm did not succeed after 3 clicks (insufficient currency or popup stuck), cancel')
+                self._close_buy_popup()
+                return False
+
+            if self.click(self.C_BUY_MORE, interval=3):
+                buy_clicks += 1
                 continue
 
-    def _scales_buy_sea_more(self, start_click, number: int = None):
-        self._scales_buy_confirm(start_click, number)
+    def _scales_buy_sea_more(self, start_click, number: int = None) -> bool:
+        if not self._scales_buy_confirm(start_click, number):
+            return False
+        buy_clicks = 0
         while 1:
             self.screenshot()
             if self.appear(self.I_SCA_SELECT_1):
                 break
+            if buy_clicks >= 3:
+                logger.warning('Scales sea buy confirm did not enter select screen after 3 clicks, cancel')
+                self._close_buy_popup()
+                return False
             if self.click(self.C_BUY_MORE, interval=3):
+                buy_clicks += 1
                 continue
         logger.info('Scales start select souls')
         # 选择魂
@@ -105,7 +151,7 @@ class Scales(Buy, MallNavbar):
                         continue
                 # 收获购买的东西
                 logger.info('Scales get success')
-                break
+                return True
 
             if self.appear_then_click(self.I_SCA_SELECT_1, interval=1.6):
                 continue
@@ -212,7 +258,7 @@ class Scales(Buy, MallNavbar):
             buy_number = remain_number
             logger.warning(f'Remaining purchase quantity is {remain_number}, buy_number is {buy_number}')
         # 检查钱是否够
-        current_money = self.O_SCA_RES_DEMON.ocr(self.device.image)
+        current_money = self._read_scales_digit(self.O_SCA_RES_DEMON)
         if not isinstance(current_money, int):
             logger.warning('OCR error')
             return
@@ -314,7 +360,7 @@ class Scales(Buy, MallNavbar):
             if remain_number <= 0:
                 logger.info(f'Scales sea remaining purchase quantity is {remain_number}, done')
                 return
-            current_money = self.O_SCA_RES_SEA.ocr(self.device.image)
+            current_money = self._read_scales_digit(self.O_SCA_RES_SEA)
             if not isinstance(current_money, int):
                 logger.warning('OCR error')
                 return
@@ -330,9 +376,12 @@ class Scales(Buy, MallNavbar):
                 f'Scales sea buy target={need_buy} (remain={remain_number}, money={current_money}, arg={buy_arg})'
             )
             if self.config.rich_man.scales.enable_book_auto:
-                self._scales_buy_more(self.I_SCA_PICTURE_BOOK, buy_arg)
+                ok = self._scales_buy_more(self.I_SCA_PICTURE_BOOK, buy_arg)
             else:
-                self._scales_buy_sea_more(self.I_SCA_PICTURE_BOOK, buy_arg)
+                ok = self._scales_buy_sea_more(self.I_SCA_PICTURE_BOOK, buy_arg)
+            if not ok:
+                logger.warning('Scales sea buy aborted, stop remaining rounds')
+                return
             time.sleep(0.5)
 
             self.screenshot()
