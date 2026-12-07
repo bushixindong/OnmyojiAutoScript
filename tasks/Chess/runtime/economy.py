@@ -1055,12 +1055,18 @@ class ChessEconomyMixin:
         health = self.chess_state.current_health
         if health is None:
             return False
-        config = getattr(
-            getattr(getattr(self.config, 'chess', None), 'chess_config', None),
-            'economy_emergency_health',
-            20,
+        chess_config = getattr(
+            getattr(self.config, 'chess', None), 'chess_config', None
         )
-        return health < config
+        emergency = getattr(chess_config, 'economy_emergency_health', 20)
+        # 残血激进刷新：血量低于独立阈值时同样切到"只刷新买卡"模式。
+        # 取两者中更高的阈值，任一触发即进入激进模式。0 表示关闭该项。
+        rush = getattr(chess_config, 'low_health_rush_health', 30)
+        threshold = max(
+            int(emergency) if emergency is not None else 20,
+            int(rush) if rush else 0,
+        )
+        return health < threshold
 
     def _economy_refresh_quota_available(self, level: int) -> bool:
         if self._economy_emergency() or level >= self._lineup_final_level():

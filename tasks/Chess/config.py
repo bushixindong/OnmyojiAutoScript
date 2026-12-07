@@ -62,6 +62,11 @@ class ChessConfig(ConfigBase):
         description='血量低于此值时停止升级、只刷新商店。默认 20（与上游一致）。',
     )
 
+    low_health_rush_health: int = Field(
+        title='残血激进刷新阈值', default=30, ge=0, le=100,
+        description='血量低于此值时把金币全部转化为战力：停止买经验、持续刷新商店购买预设阵容卡，直到金币不足或备阶段时间用尽。设为 0 关闭（回退到仅用紧急血量阈值）。默认 30。',
+    )
+
     early_experience_purchase: bool = Field(
         title='前期强制买经验', default=True,
         description='第3回合买1次经验、第4回合买2次，绕过金币保留门槛以快速升人口。关闭则恢复原有经济策略。',
