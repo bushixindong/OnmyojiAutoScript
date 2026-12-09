@@ -102,8 +102,8 @@
   {
     "itemName": "climb_mode_ap",
     "imageName": "as_climb_mode_ap.png",
-    "roiFront": "1092,664,140,29",
-    "roiBack": "1071,495,186,218",
+    "roiFront": "1080,625,200,75",
+    "roiBack": "1060,600,220,110",
     "method": "Template matching",
     "threshold": 0.8,
     "profile": "High",
@@ -132,8 +132,8 @@
   {
     "itemName": "act_fire_ap",
     "imageName": "climb_act_fire_ap.png",
-    "roiFront": "1129,599,94,50",
-    "roiBack": "1080,530,192,190",
+    "roiFront": "1120,580,150,100",
+    "roiBack": "1090,550,190,160",
     "method": "Template matching",
     "threshold": 0.8,
     "profile": "High",

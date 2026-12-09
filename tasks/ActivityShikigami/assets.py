@@ -138,13 +138,13 @@ class ActivityShikigamiAssets:
 	# 切换按键
 	I_CLIMB_MODE_SWITCH = RuleImage(roi_front=(1233,547,29,26), roi_back=(1174,511,104,82), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/as_climb_mode_switch.png")
 	# 体力爬塔标志
-	I_CLIMB_MODE_AP = RuleImage(roi_front=(1092,664,140,29), roi_back=(1071,495,186,218), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/as_climb_mode_ap.png")
+	I_CLIMB_MODE_AP = RuleImage(roi_front=(1080,625,200,75), roi_back=(1060,600,220,110), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/as_climb_mode_ap.png")
 	# 100体爬塔标志
 	I_CLIMB_MODE_AP100 = RuleImage(roi_front=(1102,667,164,28), roi_back=(1055,495,218,220), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/as_climb_mode_ap100.png")
 	# 活动爬塔标志
 	I_CLIMB_MODE_PASS = RuleImage(roi_front=(1148,641,21,21), roi_back=(1118,510,119,186), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/as_climb_mode_pass.png")
 	#
-	I_ACT_FIRE_AP = RuleImage(roi_front=(1129,599,94,50), roi_back=(1080,530,192,190), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/climb_act_fire_ap.png")
+	I_ACT_FIRE_AP = RuleImage(roi_front=(1120,580,150,100), roi_back=(1090,550,190,160), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/climb_act_fire_ap.png")
 	# 从爬塔主界面进入式神录
 	I_BATTLE_MAIN_TO_RECORDS = RuleImage(roi_front=(1015,560,39,42), roi_back=(674,539,439,157), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/as_battle_main_to_records.png")
 	#
@@ -178,7 +178,7 @@ class ActivityShikigamiAssets:
 	# 进入首领战斗页面
 	I_TO_BATTLE_BOSS = RuleImage(roi_front=(1058,295,112,33), roi_back=(1026,251,193,125), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/as_to_battle_boss.png")
 	#
-	I_TO_BATTLE_AP = RuleImage(roi_front=(213,251,112,33), roi_back=(168,206,193,125), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/climb_to_battle_ap.png")
+	I_TO_BATTLE_AP = RuleImage(roi_front=(205,395,80,150), roi_back=(180,360,130,200), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/climb_to_battle_ap.png")
 	#
 	I_TO_BATTLE_AP100 = RuleImage(roi_front=(397,454,107,33), roi_back=(360,409,193,125), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/climb/climb_to_battle_ap100.png")
 
@@ -290,7 +290,7 @@ class ActivityShikigamiAssets:
 
 	# Image Rule Assets
 	# 当前活动主界面标志
-	I_PAGE_CHECK_ACTIVITY = RuleImage(roi_front=(151,18,140,41), roi_back=(141,0,192,69), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_check_activity.png")
+	I_PAGE_CHECK_ACTIVITY = RuleImage(roi_front=(205,395,80,150), roi_back=(180,360,130,200), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_check_activity.png")
 	# 门票爬塔主界面标志
 	I_PAGE_CHECK_BATTLE_PASS = RuleImage(roi_front=(151,18,134,40), roi_back=(141,0,157,67), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_check_battle_pass.png")
 	# 活动通用子页面2标志
@@ -298,13 +298,13 @@ class ActivityShikigamiAssets:
 	# 活动通用子页面1标志
 	I_PAGE_CHECK_ACT_GENERAL_1 = RuleImage(roi_front=(592,0,136,41), roi_back=(554,0,213,59), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_check_act_general_1.png")
 	# 活动体力挑战标志
-	I_PAGE_CHECK_BATTLE_AP = RuleImage(roi_front=(151,18,141,41), roi_back=(141,0,192,69), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_check_battle_ap.png")
+	I_PAGE_CHECK_BATTLE_AP = RuleImage(roi_front=(125,12,175,46), roi_back=(110,0,210,70), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_check_battle_ap.png")
 	# 活动大富翁主页面
 	I_PAGE_CHECK_RICHMAN = RuleImage(roi_front=(148,13,140,47), roi_back=(121,0,227,72), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_check_richman.png")
 	# 首领界面标志
 	I_PAGE_CHECK_BATTLE_BOSS = RuleImage(roi_front=(151,18,129,46), roi_back=(141,0,151,85), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_check_battle_boss.png")
 	# 庭院进入当前活动
-	I_MAIN_GOTO_ACTIVITY = RuleImage(roi_front=(1188,304,35,28), roi_back=(1164,134,83,393), threshold=0.7, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_main_goto_activity.png")
+	I_MAIN_GOTO_ACTIVITY = RuleImage(roi_front=(1172,438,76,80), roi_back=(1140,410,110,120), threshold=0.7, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_main_goto_activity.png")
 	# 活动剧情跳过按钮
 	I_ACTIVITY_SKIP = RuleImage(roi_front=(1159,37,51,22), roi_back=(1141,27,86,43), threshold=0.8, method="Template matching", file="./tasks/ActivityShikigami/as/navigation/page_activity_skip.png")
 	#

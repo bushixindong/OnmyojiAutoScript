@@ -2,8 +2,8 @@
   {
     "itemName": "page_check_activity",
     "imageName": "page_check_activity.png",
-    "roiFront": "151,18,140,41",
-    "roiBack": "141,0,192,69",
+    "roiFront": "205,395,80,150",
+    "roiBack": "180,360,130,200",
     "method": "Template matching",
     "threshold": 0.8,
     "profile": "High",
@@ -42,8 +42,8 @@
   {
     "itemName": "page_check_battle_ap",
     "imageName": "page_check_battle_ap.png",
-    "roiFront": "151,18,141,41",
-    "roiBack": "141,0,192,69",
+    "roiFront": "125,12,175,46",
+    "roiBack": "110,0,210,70",
     "method": "Template matching",
     "threshold": 0.8,
     "profile": "High",
@@ -72,8 +72,8 @@
   {
     "itemName": "main_goto_activity",
     "imageName": "page_main_goto_activity.png",
-    "roiFront": "1188,304,35,28",
-    "roiBack": "1164,134,83,393",
+    "roiFront": "1172,438,76,80",
+    "roiBack": "1140,410,110,120",
     "method": "Template matching",
     "threshold": 0.7,
     "profile": "High",
