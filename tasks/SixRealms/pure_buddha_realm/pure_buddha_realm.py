@@ -176,6 +176,11 @@ class PureBuddhaRealm(BasePureBuddhaRealm):
         if self.enter_battle(self.I_PBR_BOSS_FIRE, boss_unlock=self.I_PK_BOSS_UNLOCK, boss_lock=self.I_PK_BOSS_LOCK):
             logger.info('Start boss battle')
             boss_win = self.run_general_battle(battle_key='boss', exit_matcher=pages.page_pure_buddha_realm)
+            if not boss_win:
+                self.screenshot()
+                if self.get_current_page() == pages.page_pbr_boss:
+                    logger.info('[PureBuddhaRealm] Returned to boss page for retry, re-entering boss battle')
+                    return
             logger.info(f'[SixRealmsResult] {"win" if boss_win else "lose"}')
             raise TaskEnd
 
