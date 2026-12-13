@@ -9,7 +9,7 @@ from tasks.GameUi.assets import GameUiAssets
 from tasks.Restart.assets import RestartAssets
 from tasks.JadeScan.scan import (Report, account_key, account_rows, badge_level, card_appearance,
                                  cards, jade_slots, last_unseen, login_server, login_text_frame,
-                                 masked, resource_bar)
+                                 masked, match_role, resource_bar, server_key)
 from tasks.WantedQuests.assets import WantedQuestsAssets
 
 
@@ -80,9 +80,27 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                 return
         raise ScanError(message)
 
+    def picker_visible(self):
+        # Do not treat the dimmed login screen behind the picker as actionable.
+        close = self.device.image[93:128, 1086:1120]
+        red, green, _ = close.mean(axis=(0, 1))
+        return (red > 125 and red - green > 25
+                and self.appear(self.O_SA_CHECK_SELECT_SVR))
+
+    def close_picker(self):
+        for _ in range(3):
+            if not self.picker_visible():
+                return
+            logger.info('勾协统计 · 关闭已有角色，返回登录页')
+            self.device.click(1103, 110)
+            self.frame(0.8)
+        if self.picker_visible():
+            raise ScanError('已有角色弹窗仍未关闭，请检查右上角关闭按钮')
+
     def open_accounts(self):
         for _ in range(24):
             self.frame(0.8)
+            self.close_picker()
             if self.login_dialog():
                 if self.appear(self.I_SA_ACCOUNT_DROP_DOWN_CLOSED):
                     self.click(self.I_SA_ACCOUNT_DROP_DOWN_CLOSED)
@@ -171,6 +189,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         raise ScanError('账号列表超过扫描上限')
 
     def open_roles(self, account):
+        mismatches = 0
         for _ in range(15):
             self.frame(0.5)
             if not self.login_dialog() and self.at_login():
@@ -178,7 +197,10 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             if self.login_dialog() and self.login_button():
                 selected = self.O_SA_ACCOUNT_ACCOUNT_SELECTED.ocr_single(self.device.image)
                 if account_key(selected) != account:
-                    raise ScanError('当前账号未核实，未点击登录')
+                    mismatches += 1
+                    if mismatches < 3:
+                        continue
+                    raise ScanError('连续三次未核实当前账号，未点击登录')
                 if self.appear(self.I_SA_ACCOUNT_LOGIN_BTN):
                     self.click(self.I_SA_ACCOUNT_LOGIN_BTN)
                 else:
@@ -245,8 +267,8 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
 
     def enter_role(self, card):
         self.frame()
-        verified = [c for c in self.role_page() if c.key == card.key]
-        if verified != [card] or card.reason:
+        verified = match_role(card, self.role_page())
+        if not verified or (verified.x, verified.y) != (card.x, card.y):
             raise ScanError('角色位置或状态发生变化')
         self.device.click(card.x, card.y)
         for _ in range(20):
@@ -258,7 +280,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         for attempt in range(3):
             self.frame(0.8 if attempt == 0 else 0.4)
             server = self.read_login_server()
-            if server and server[0] == card.server:
+            if server and server_key(server[0]) == server_key(card.server):
                 break
         else:
             actual = server[0] if server else '未识别'
@@ -297,27 +319,32 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             elif sum(c.key == card.key for c in roster) != 1:
                 self.report.warnings.append(f'{masked(account)} {card.server} 角色重复，已跳过')
             else:
-                pending.append(card.key)
+                pending.append(card)
         if not pending:
-            self.click(self.C_SA_LOGIN_FORM_CANCEL_SVR_SELECT)
+            self.close_picker()
             return
-        for index, key in enumerate(pending):
+        for index, target in enumerate(pending):
+            key = target.key
             if index:
                 self.select_account(account)
                 self.open_roles(account)
             # Last-played order changes after every login.
-            current = [c for c in self.role_page() if c.key == key and not c.reason]
-            if len(current) != 1:
-                self.report.warnings.append(f'{masked(account)} {key[0]} {key[1]} · 复核失败')
-                self.click(self.C_SA_LOGIN_FORM_CANCEL_SVR_SELECT)
-                continue
             try:
-                self.enter_role(current[0])
+                current = match_role(target, self.role_page())
+                if current is None:
+                    self.frame(0.4)
+                    current = match_role(target, self.role_page())
+                if current is None or match_role(current, roster) != target:
+                    raise ScanError(f'{target.level}级角色复核失败，已跳过')
+                if current.key != key:
+                    logger.info(f'勾协统计 · 区服和等级复核通过：{target.name} → {current.name}')
+                self.enter_role(current)
                 count = self.count_jade()
             except ScanError as error:
                 self.report.warnings.append(f'{masked(account)} {key[0]} {key[1]} · {error}')
                 logger.warning(self.report.warnings[-1])
                 self.report.save('扫描中，结果未完整')
+                self.close_picker()
                 if not (self.at_courtyard() or self.at_login()):
                     raise
                 continue
@@ -344,6 +371,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                     self.report.warnings.append(f'{masked(account)} · {error}')
                     self.report.save('扫描中，结果未完整')
                     logger.warning(self.report.warnings[-1])
+                    self.close_picker()
                     if not (self.login_dialog() or self.at_courtyard()
                             or self.at_login()):
                         break

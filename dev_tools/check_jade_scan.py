@@ -8,6 +8,24 @@ from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_s
 
 
 class JadeScanTest(unittest.TestCase):
+    def test_reordered_role_with_ocr_changes(self):
+        from dataclasses import replace
+        from tasks.JadeScan.scan import Card, match_role
+
+        old = Card('永远的平安京', '痒痒鼠建号', 572, 164, '', 36)
+        new = replace(old, name='痒痒鼠肆号', x=906)
+        other = Card('静灵廷', '闪闪支悟唔', 906, 164, '', 60)
+        first = replace(other, server='瀚灵廷', name='闪闪支要唔', x=572)
+        self.assertEqual(match_role(old, [first, new]), new)
+        self.assertEqual(match_role(other, [first, new]), first)
+        self.assertEqual(match_role(new, [old, other]), old)
+        self.assertIsNone(match_role(old, [new, replace(new, name='另一个角色')]))
+        for invalid in (replace(new, reason='注销中'), replace(new, level=29),
+                        replace(new, level=None), replace(new, level=37),
+                        replace(new, server='抢先体验服'), replace(new, name='痒痒狐贰号')):
+            self.assertIsNone(match_role(old, [invalid]))
+        self.assertIsNone(match_role(replace(old, name='小号'), [replace(new, name='大号')]))
+
     def test_login_ocr_excludes_switch_without_changing_source(self):
         import numpy as np
         from tasks.JadeScan.scan import login_text_frame

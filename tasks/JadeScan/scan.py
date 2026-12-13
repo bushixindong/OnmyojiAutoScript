@@ -129,6 +129,34 @@ class Card:
         return self.server, self.name
 
 
+def server_key(text):
+    # Observed OCR variants of the same server on the picker and login page.
+    return '静灵廷' if text in ('静灵廷', '瀞灵廷', '瀚灵廷') else text
+
+
+def match_role(target, roster):
+    """Never use a former screen position after the recent-login order changes."""
+    if target.reason or target.level is None or target.level < 30:
+        return None
+    group = [c for c in roster if server_key(c.server) == server_key(target.server)]
+    exact = [c for c in group if c.name == target.name]
+    if exact:
+        candidate = exact[0] if len(exact) == 1 else None
+    else:
+        # Only tolerate one substituted character in a longer name when the
+        # server and level uniquely identify the role on this screen.
+        same_level = [c for c in group if c.level == target.level]
+        if len(same_level) != 1 or len(target.name) < 4:
+            return None
+        candidate = same_level[0]
+        if (len(candidate.name) != len(target.name)
+                or sum(a != b for a, b in zip(candidate.name, target.name)) != 1):
+            return None
+    if candidate and not candidate.reason and candidate.level == target.level:
+        return candidate
+    return None
+
+
 def cards(words, appearance, read_level):
     """OCR boxes use screen coordinates. The game centers a fixed 16:9 panel."""
     result = []
