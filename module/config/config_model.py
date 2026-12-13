@@ -6,6 +6,7 @@ from tasks.AutoStory.config import AutoStory
 from tasks.BorrowShikigami.config import BorrowShikigami
 from tasks.ExplorationFight.config import ExplorationFight
 from tasks.CustomTask.config import CustomTask, ENTRY_PREFIX
+from tasks.JadeScan.config import JadeScan
 from tasks.MultiAccount.config import MultiAccount
 from tasks.GuildActivityMonitor.config import GuildActivityMonitor
 from tasks.OtherWorldTwilight.config import OtherWorldTwilight
@@ -174,6 +175,7 @@ class ConfigModel(ConfigBase):
     borrow_shikigami: BorrowShikigami = Field(default_factory=BorrowShikigami)
     exploration_fight: ExplorationFight = Field(default_factory=ExplorationFight)
     custom_task: CustomTask = Field(default_factory=CustomTask)
+    jade_scan: JadeScan = Field(default_factory=JadeScan)
     multi_account: MultiAccount = Field(default_factory=MultiAccount)
 
     def __init__(self, config_name: str=None, **data) -> None:

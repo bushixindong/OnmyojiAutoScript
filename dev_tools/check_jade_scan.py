@@ -1,0 +1,99 @@
+"""Run from the engine root with python -m dev_tools.check_jade_scan."""
+import ast
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_slots, last_unseen
+
+
+class JadeScanTest(unittest.TestCase):
+    def test_existing_roles(self):
+        # Relative positions from the user's 2800x1280 "已有角色" panel.
+        words = []
+        servers = ['永远的平安京', '万千刹那', '良夜之畔', '静灵庭', '刻世心界', '抢先体验服', '渡世之风']
+        for i, server in enumerate(servers):
+            x, y = (421, 755)[i % 2], 124 + 123 * (i // 2)
+            words.extend([(x + 175, y + 28, server), (x + 136, y + 62, '1天前'),
+                          (x + 155, y + 104, '60角色' + str(i))])
+
+        def appearance(x, y):
+            return y < 493, y == 493 and x == 421
+
+        result = cards(words, appearance)
+        self.assertEqual([c.key for c in result if not c.reason],
+                         [(server, f'角色{i}') for i, server in enumerate(servers[:5])])
+        self.assertIn('注销', result[-1].reason)
+        self.assertIn('体验', result[-2].reason)
+
+    def test_unsafe_cards(self):
+        for label in ('注销中', '注 销', '销中'):
+            words = [(580, 151, '春之樱'), (580, 226, '小号'), (680, 202, label)]
+            self.assertTrue(cards(words, lambda x, y: (True, False))[0].reason)
+        self.assertTrue(cards([(580, 226, '小号')], lambda x, y: (True, False))[0].reason)
+        self.assertTrue(cards(words[:-1], lambda x, y: (False, False))[0].reason)
+
+    def test_invite_and_reward_must_match_same_slot(self):
+        visible = {'I_WQ_INVITE_2', 'I_WQ_COOPERATION_TYPE_JADE_1'}
+        self.assertEqual(jade_slots(visible.__contains__), ())
+        visible.update({'I_WQ_COOPERATION_TYPE_JADE_2', 'I_WQ_INVITE_3', 'I_WQ_COOPERATION_TYPE_JADE_3'})
+        self.assertEqual(jade_slots(visible.__contains__), (2, 3))
+
+    def test_account_key(self):
+        self.assertEqual(account_key(' 138★***1234 '), '138****1234')
+        self.assertEqual(account_key('Example@163.com'), 'example@163.com')
+        self.assertFalse(account_key('添加账号'))
+        self.assertFalse(account_key('注销中'))
+
+    def test_reordering_after_every_login(self):
+        order = [f'138****{i:04d}' for i in range(8)] + ['test', 'demo']
+        expected = list(reversed(order))
+        seen = []
+        for _ in range(11):
+            rows, bottom = account_rows([
+                (487, 352, order[-2]), (550, 392, '上次登录 12-12'),
+                (489, 471, order[-1]), (545, 514, '上次登录 12-12'),
+                (520, 590, '添加新账号'), (787, 590, '画删除记录')])
+            self.assertTrue(bottom)
+            key = last_unseen(rows, seen)
+            if key is None:
+                break
+            self.assertEqual(key, order[-1])
+            seen.append(key)
+            order.insert(0, order.pop())
+        self.assertEqual(seen, expected)
+        self.assertIsNone(key)
+
+    def test_partial_rows_and_failed_login(self):
+        rows, bottom = account_rows([(510, 272, 'clipped'), (540, 382, 'userA'),
+                                     (540, 501, 'userB'), (590, 610, 'cropped')])
+        self.assertFalse(bottom)
+        self.assertEqual(last_unseen(rows, {'userb'}), 'usera')
+        self.assertEqual(len(rows), 2)
+        with self.assertRaises(ValueError):
+            account_rows([(500, 310, 'abc'), (500, 430, 'abc')])
+
+    def test_report(self):
+        with TemporaryDirectory() as tmp:
+            report = Report('test')
+            report.path = Path(tmp) / 'result.txt'
+            for i in range(10):
+                for j in range(2):
+                    report.rows[f'example{i}@163.com', '春之樱', f'角色{j}'] = j
+            report.warnings.append('复核失败')
+            report.save('扫描结束')
+            output = report.path.read_text(encoding='utf-8')
+            self.assertIn('已查 10 个账号、20 个角色', output)
+            self.assertIn('10 个角色有勾协，共 10 个', output)
+            self.assertNotIn('@163.com', output)
+            self.assertIn('复核失败', output)
+
+    def test_no_invite_or_platform_action(self):
+        tree = ast.parse(Path('tasks/JadeScan/script_task.py').read_text(encoding='utf-8'))
+        names = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        self.assertFalse(names & {'all_cooperation_invite', 'invite_five', 'cooperation_invite',
+                                  'I_SA_LOGIN_FORM_APPLE', 'I_SA_LOGIN_FORM_ANDROID'})
+
+
+if __name__ == '__main__':
+    unittest.main()

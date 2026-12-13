@@ -1,0 +1,292 @@
+"""Read-only wanted quest inventory for saved mobile logins."""
+from time import sleep
+
+from module.atom.ocr import RuleOcr
+from module.logger import logger
+from tasks.Component.Login.service import LoginService
+from tasks.Component.SwitchAccount.login_account import LoginAccount
+from tasks.GameUi.assets import GameUiAssets
+from tasks.Restart.assets import RestartAssets
+from tasks.JadeScan.scan import Report, account_key, account_rows, card_appearance, cards, jade_slots, last_unseen, masked
+from tasks.WantedQuests.assets import WantedQuestsAssets
+
+
+class ScanError(Exception):
+    pass
+
+
+class ObserveOnly:
+    def _burst(self):
+        # BaseTask.screenshot normally accepts/rejects incoming invitations.
+        return False
+
+
+class ScanLogin(ObserveOnly, LoginService):
+    pass
+
+
+class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
+    account_ocr = RuleOcr(roi=(444, 270, 461, 350), area=(444, 270, 461, 350),
+                          mode='Full', method='Default', keyword='', name='jade_saved_accounts')
+
+    role_ocr = RuleOcr(roi=(418, 131, 641, 481), area=(418, 131, 641, 481),
+                       mode='Full', method='Default', keyword='', name='jade_role_cards')
+    role_ocr.score = 0.5
+
+    def at_login(self):
+        # On some phones the 16+ badge is on the right, outside the legacy ROI.
+        return self.appear(self.I_CHECK_LOGIN_FORM) or self.appear(RestartAssets.O_LOGIN_ENTER_GAME)
+
+    def login_dialog(self):
+        if self.appear(self.I_SA_NETEASE_GAME_LOGO):
+            return True
+        title, score = self.account_ocr.model.ocr_single_line(self.device.image[177:230, 595:912])
+        return score > 0.8 and title == '网易游戏'
+
+    def login_button(self):
+        if self.appear(self.I_SA_ACCOUNT_LOGIN_BTN):
+            return True
+        return any(400 <= y <= 490 and text.replace(' ', '') in ('登录', '立即登录')
+                   for _, y, text in self.words(self.account_ocr))
+
+    def frame(self, delay=0.35):
+        sleep(delay)
+        image = self.screenshot()
+        if image.shape[:2] != (720, 1280):
+            raise ScanError('需要 1280×720 游戏画面')
+        if self.appear(self.I_NG_ACCEPT):
+            raise ScanError('有外部协作邀请，暂停扫描')
+        return image
+
+    def wait_for(self, rule, message, attempts=20):
+        for _ in range(attempts):
+            self.frame()
+            if self.appear(rule):
+                return
+        raise ScanError(message)
+
+    def open_accounts(self):
+        for _ in range(24):
+            self.frame(0.8)
+            if self.login_dialog():
+                if self.appear(self.I_SA_ACCOUNT_DROP_DOWN_CLOSED):
+                    self.click(self.I_SA_ACCOUNT_DROP_DOWN_CLOSED)
+                    self.frame(0.7)
+                elif self.login_button():
+                    self.device.click(862, 326)
+                    self.frame(0.7)
+                if not self.login_button() and not self.appear(self.I_SA_ACCOUNT_DROP_DOWN_CLOSED):
+                    return
+            elif self.appear(self.I_SA_SWITCH_ACCOUNT_BTN):
+                self.click(self.I_SA_SWITCH_ACCOUNT_BTN, interval=3)
+                continue
+            elif self.appear(self.I_SA_USER_CENTER_PROFILE):
+                self.appear_then_click(self.I_SA_USER_CENTER, interval=3)
+            elif self.at_login():
+                self.click(self.C_SA_LOGIN_FORM_USER_CENTER, interval=3)
+            elif self.appear(self.I_CHECK_MAIN):
+                self.click(self.C_SA_EG_PROFILE_PHOTO, interval=3)
+        raise ScanError('无法打开已保存账号列表，请从庭院或登录页启动')
+
+    def words(self, rule):
+        x, y = rule.roi[:2]
+        for item in rule.detect_and_ocr(self.device.image, logDisplay=False):
+            xs, ys = zip(*item.box)
+            yield (int(x + (min(xs) + max(xs)) / 2),
+                   int(y + (min(ys) + max(ys)) / 2), item.ocr_text)
+
+    def account_page(self):
+        if not self.login_dialog() or self.appear(self.I_SA_ACCOUNT_DROP_DOWN_CLOSED):
+            raise ScanError('账号列表未展开')
+        try:
+            return account_rows(list(self.words(self.account_ocr)))
+        except ValueError as error:
+            raise ScanError(str(error)) from error
+
+    def select_account(self, target=None):
+        self.open_accounts()
+        # Each successful login moves to the front. Always go to the footer
+        # for a new account. For another role keep the same verified account.
+        reverse = False
+        previous = None
+        for _ in range(48):
+            rows, footer = self.account_page()
+            if footer and target is None and not reverse:
+                reverse = True
+                previous = None
+            key = target if target in rows else None
+            if reverse:
+                key = last_unseen(rows, self.visited)
+            if key:
+                self.frame()
+                check, still_bottom = self.account_page()
+                if (key not in check or abs(check[key][1] - rows[key][1]) > 5
+                        or footer != still_bottom):
+                    raise ScanError('账号列表仍在移动')
+                self.device.click(*check[key])
+                return key
+            positions = [(k, y) for k, (_, y) in rows.items()]
+            if previous == positions or (footer and target is not None):
+                if reverse and rows and self.visited:
+                    self.click(self.C_SA_LOGIN_FORM_ACCOUNT_CLOSE_BTN)
+                    return None
+                raise ScanError('未能确认账号或列表底部')
+            previous = positions
+            self._drag_account_list(reverse=reverse)
+            self.frame(0.8)
+        raise ScanError('账号列表超过扫描上限')
+
+    def open_roles(self, account):
+        for _ in range(15):
+            self.frame(0.5)
+            if not self.login_dialog() and self.at_login():
+                break  # Some saved provider accounts sign in on selection.
+            if self.login_dialog() and self.login_button():
+                selected = self.O_SA_ACCOUNT_ACCOUNT_SELECTED.ocr_single(self.device.image)
+                if account_key(selected) != account:
+                    raise ScanError('当前账号未核实，未点击登录')
+                if self.appear(self.I_SA_ACCOUNT_LOGIN_BTN):
+                    self.click(self.I_SA_ACCOUNT_LOGIN_BTN)
+                else:
+                    self.device.click(640, 445)
+                break
+        else:
+            raise ScanError('账号选择未确认')
+        for _ in range(30):
+            self.frame(0.7)
+            if not self.login_dialog() and self.at_login():
+                break
+        else:
+            raise ScanError('登录未完成或需要手动确认')
+        self.click(self.C_SA_LOGIN_FORM_SWITCH_SVR_BTN)
+        self.wait_for(self.O_SA_CHECK_SELECT_SVR, '未找到已有角色')
+        self.frame(0.7)
+
+    def role_page(self):
+        if not self.appear(self.O_SA_CHECK_SELECT_SVR):
+            raise ScanError('已离开角色列表')
+        image = self.device.image
+
+        words = []
+        for item in self.role_ocr.detect_and_ocr(image, logDisplay=False):
+            x, y = item.box.mean(axis=0) + self.role_ocr.roi[:2]
+            if item.score < 0.85 and 10 <= (y - 124) % 123 <= 42:
+                self.report.warnings.append(f'区服名请核对：{item.ocr_text}')
+            if item.score < 0.6:
+                if not 88 <= (y - 124) % 123 <= 119:
+                    continue
+                self.report.warnings.append(f'角色名识别置信度低，请核对：{item.ocr_text}')
+            words.append((int(x), int(y), item.ocr_text))
+        roster = cards(words, lambda x, y: card_appearance(image, x, y))
+        if len(roster) == 8:
+            self.report.warnings.append('已有角色占满一屏，屏幕外的角色尚未核实')
+        return roster
+
+    def enter_role(self, card):
+        self.frame()
+        verified = [c for c in self.role_page() if c.key == card.key]
+        if verified != [card] or card.reason:
+            raise ScanError('角色位置或状态发生变化')
+        self.device.click(card.x, card.y)
+        for _ in range(20):
+            self.frame()
+            if self.at_login() and not self.appear(self.O_SA_CHECK_SELECT_SVR):
+                break
+        else:
+            raise ScanError('未返回登录界面')
+        self.frame(0.8)
+        if (self.get_svr_name() or '').strip() != card.server:
+            raise ScanError('区服复核失败，未进入游戏')
+        login = ScanLogin(self.config, self.device)
+        login.set_specific_usr(card.name)
+        login.app_handle_login()
+        self.wait_for(self.I_CHECK_MAIN, '未进入庭院')
+
+    def count_jade(self):
+        previous = None
+        for _ in range(26):
+            self.frame(0.5)
+            if self.appear(self.I_TRACE_ENABLE) or self.appear(self.I_TRACE_DISABLE):
+                slots = jade_slots(lambda name: self.appear(getattr(self, name)))
+                if slots == previous and self.appear(self.I_UI_BACK_RED):
+                    self.click(self.I_UI_BACK_RED)
+                    self.wait_for(self.I_CHECK_MAIN, '未能关闭悬赏面板')
+                    return len(slots)
+                previous = slots
+            elif self.appear(self.I_CHECK_MAIN):
+                previous = None
+                if not self.appear_then_click(self.I_WQ_SEAL, interval=2):
+                    self.appear_then_click(self.I_WQ_DONE, interval=2)
+        raise ScanError('悬赏面板未确认，无法统计')
+
+    def scan_account(self, account):
+        self.open_roles(account)
+        roster = self.role_page()
+        if not roster:
+            raise ScanError('没有识别到角色')
+        pending = []
+        for card in roster:
+            if card.reason:
+                self.report.warnings.append(f'{masked(account)} {card.server} {card.name} · {card.reason}')
+            elif sum(c.key == card.key for c in roster) != 1:
+                self.report.warnings.append(f'{masked(account)} {card.server} 角色重复，已跳过')
+            else:
+                pending.append(card.key)
+        if not pending:
+            self.click(self.C_SA_LOGIN_FORM_CANCEL_SVR_SELECT)
+            return
+        for index, key in enumerate(pending):
+            if index:
+                self.select_account(account)
+                self.open_roles(account)
+            # Last-played order changes after every login.
+            current = [c for c in self.role_page() if c.key == key and not c.reason]
+            if len(current) != 1:
+                self.report.warnings.append(f'{masked(account)} {key[0]} {key[1]} · 复核失败')
+                self.click(self.C_SA_LOGIN_FORM_CANCEL_SVR_SELECT)
+                continue
+            try:
+                self.enter_role(current[0])
+                count = self.count_jade()
+            except ScanError as error:
+                self.report.warnings.append(f'{masked(account)} {key[0]} {key[1]} · {error}')
+                self.report.save('扫描中，结果未完整')
+                if not (self.appear(self.I_CHECK_MAIN) or self.at_login()):
+                    raise
+                continue
+            self.report.rows[(account,) + key] = count
+            logger.info(f'勾协统计 {masked(account)} {key[0]} {key[1]} · {count} 个')
+            self.report.save('扫描中，结果未完整')
+
+    def run(self):
+        self.report = Report(self.config.config_name)
+        self.report.save('扫描中，结果未完整')
+        complete = False
+        try:
+            self.visited = set()
+            for _ in range(64):
+                account = self.select_account()
+                if account is None:
+                    complete = True
+                    break
+                self.visited.add(account)
+                logger.info(f'勾协统计 · 第 {len(self.visited)} 个账号 {masked(account)}')
+                try:
+                    self.scan_account(account)
+                except ScanError as error:
+                    self.report.warnings.append(f'{masked(account)} · {error}')
+                    self.report.save('扫描中，结果未完整')
+                    logger.warning(self.report.warnings[-1])
+                    if not (self.login_dialog() or self.appear(self.I_CHECK_MAIN)
+                            or self.at_login()):
+                        break
+            else:
+                raise ScanError('账号数量超过保护上限')
+        except ScanError as error:
+            self.report.warnings.append(str(error))
+        finally:
+            state = '扫描结束' if complete else '已中断，结果未完整'
+            for line in self.report.save(state):
+                logger.info(line)
+        self.config.task_delay('JadeScan', success=complete, server=False)
+        return complete
