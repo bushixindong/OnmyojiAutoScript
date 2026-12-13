@@ -8,6 +8,28 @@ from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_s
 
 
 class JadeScanTest(unittest.TestCase):
+    def test_folded_courtyard_and_open_menu(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from tasks.Component.Login.courtyard import needs_scroll
+
+        visible = set()
+        task = SimpleNamespace(appear=visible.__contains__, I_CHECK_MAIN='main',
+                               I_MAIN_GOTO_SHIKIGAMI_RECORDS='records',
+                               I_MAIN_GOTO_FRIENDS='friends', I_MAIN_GOTO_DAILY='daily')
+        with patch('tasks.Component.Login.courtyard.courtyard_header') as header:
+            header.return_value = False
+            self.assertFalse(needs_scroll(task))
+            visible.add('main')
+            self.assertTrue(needs_scroll(task))
+            visible.clear()
+            header.return_value = True
+            self.assertTrue(needs_scroll(task))
+            for icon in ('records', 'friends', 'daily'):
+                visible.add(icon)
+                self.assertFalse(needs_scroll(task))
+                visible.clear()
+
     def test_reordered_role_with_ocr_changes(self):
         from dataclasses import replace
         from tasks.JadeScan.scan import Card, match_role

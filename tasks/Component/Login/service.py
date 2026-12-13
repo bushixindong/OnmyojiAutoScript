@@ -4,6 +4,7 @@
 from module.base.timer import Timer
 from module.exception import RequestHumanTakeover, GameTooManyClickError, GameStuckError
 from module.logger import logger
+from tasks.Component.Login.courtyard import needs_scroll
 from tasks.GameUi.assets import GameUiAssets
 from tasks.GameUi.chess_battle import ChessBattleNavigationMixin
 from tasks.Restart.assets import RestartAssets
@@ -36,6 +37,7 @@ class LoginService(
         skip_login_animation = True
         skip_click_mx_cnt = 5
         login_success = False
+        scroll_attempts = 0
 
         while 1:
             if not login_success and orientation_timer.reached():
@@ -67,21 +69,24 @@ class LoginService(
             if self.appear_then_click(self.I_CANCEL_BATTLE, interval=0.8):
                 logger.info('Cancel continue battle')
                 continue
-            if self.appear(self.I_CHECK_MAIN, interval=0.2) and not self.appear(self.I_MAIN_GOTO_SHIKIGAMI_RECORDS):
-                logger.info('The main had already appeared, but shikigami records had not yet appeared')
+            if scroll_attempts < 3 and needs_scroll(self):
                 skip_login_animation = False
-                if self.click(self.C_LOGIN_SCROLL_CLOSE_AREA, interval=2):
+                self.screenshot()
+                if needs_scroll(self) and self.click(self.C_LOGIN_SCROLL_CLOSE_AREA, interval=2):
+                    scroll_attempts += 1
+                    logger.info(f'登录 · 检测到庭院菜单收起，点击右下角展开卷轴（第 {scroll_attempts} 次）')
+                    confirm_timer.reset()
                     continue
-            if self.appear(self.I_MAIN_GOTO_SHIKIGAMI_RECORDS, interval=0.2):
+            if self.appear(self.I_MAIN_GOTO_SHIKIGAMI_RECORDS):
+                if not login_success:
+                    logger.info('Login success: shikigami records button appears')
+                login_success = True
+                skip_login_animation = False
                 if confirm_timer.reached():
                     logger.info('Login to main confirm (shikigami records button appears)')
                     break
             else:
                 confirm_timer.reset()
-            if self.appear(self.I_MAIN_GOTO_SHIKIGAMI_RECORDS, interval=0.5):
-                logger.info('Login success: shikigami records button appears')
-                login_success = True
-                skip_login_animation = False
             if self.appear(self.I_HARVEST_ZIDU, interval=1):
                 self.I_HARVEST_ZIDU.roi_front[0] -= 200
                 self.I_HARVEST_ZIDU.roi_front[1] -= 200

@@ -3,6 +3,7 @@ from time import sleep
 
 from module.atom.ocr import RuleOcr
 from module.logger import logger
+from tasks.Component.Login.courtyard import courtyard_header
 from tasks.Component.Login.service import LoginService
 from tasks.Component.SwitchAccount.login_account import LoginAccount
 from tasks.GameUi.assets import GameUiAssets
@@ -65,11 +66,12 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
     def at_courtyard(self):
         if self.appear(self.I_CHECK_MAIN):
             return True
-        # A resource bar alone can also occur outside the courtyard.
+        # The folded courtyard has neither the balances nor the records button.
         for attempt in range(2):
             if attempt:
                 self.frame(0.2)
-            if not resource_bar(self.device.image) or not self.appear(self.I_MAIN_GOTO_SHIKIGAMI_RECORDS):
+            if not (courtyard_header(self) or (resource_bar(self.device.image)
+                    and self.appear(self.I_MAIN_GOTO_SHIKIGAMI_RECORDS))):
                 return False
         return True
 
