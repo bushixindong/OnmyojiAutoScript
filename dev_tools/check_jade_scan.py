@@ -8,6 +8,40 @@ from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_s
 
 
 class JadeScanTest(unittest.TestCase):
+    def test_account_server_progress(self):
+        from dataclasses import replace
+        from tasks.JadeScan.scan import Card, ServerProgress
+
+        first = Card('全球国际区', '甲', 572, 287, '', 55)
+        second = Card('天籁和音', '乙', 572, 410, '', 30)
+        progress = ServerProgress()
+        self.assertEqual(progress.observe([first, second]), first)
+        progress.finish(first)
+        moved = replace(first, name='识别错字', x=906, y=164)
+        self.assertEqual(progress.observe([second, moved]), second)
+        progress.fail(second, '悬赏超时')
+        self.assertEqual(progress.observe([moved, second]), second)
+        progress.fail(second, '悬赏超时')
+        self.assertIsNone(progress.observe([second, moved]))
+        self.assertEqual(progress.pending, {'天籁和音': '悬赏超时'})
+        self.assertEqual(ServerProgress().observe([moved]), moved)
+
+    def test_uncertain_level_and_server_alias(self):
+        from dataclasses import replace
+        from tasks.JadeScan.scan import Card, ServerProgress
+
+        progress = ServerProgress()
+        card = Card('瀚灵廷', '甲', 572, 164, '', 30)
+        low = replace(card, reason='低于 30 级', level=29)
+        self.assertIsNone(progress.observe([replace(card, reason='等级未确认', level=None)]))
+        self.assertIn('静灵廷', progress.pending)
+        self.assertEqual(progress.observe([card]), card)
+        self.assertIsNone(progress.observe([low]))
+        self.assertIn('静灵廷', progress.pending)
+        progress.finish(card)
+        self.assertIsNone(progress.observe([replace(card, server='静灵廷')]))
+        self.assertFalse(progress.pending)
+
     def test_folded_courtyard_and_open_menu(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -44,9 +78,9 @@ class JadeScanTest(unittest.TestCase):
         self.assertIsNone(match_role(old, [new, replace(new, name='另一个角色')]))
         for invalid in (replace(new, reason='注销中'), replace(new, level=29),
                         replace(new, level=None), replace(new, level=37),
-                        replace(new, server='抢先体验服'), replace(new, name='痒痒狐贰号')):
+                        replace(new, server='抢先体验服')):
             self.assertIsNone(match_role(old, [invalid]))
-        self.assertIsNone(match_role(replace(old, name='小号'), [replace(new, name='大号')]))
+        self.assertEqual(match_role(replace(old, name='小号'), [new]), new)
 
     def test_login_ocr_excludes_switch_without_changing_source(self):
         import numpy as np

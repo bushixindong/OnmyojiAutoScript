@@ -8,9 +8,9 @@ from tasks.Component.Login.service import LoginService
 from tasks.Component.SwitchAccount.login_account import LoginAccount
 from tasks.GameUi.assets import GameUiAssets
 from tasks.Restart.assets import RestartAssets
-from tasks.JadeScan.scan import (Report, account_key, account_rows, badge_level, card_appearance,
+from tasks.JadeScan.scan import (Report, ServerProgress, account_key, account_rows, badge_level, card_appearance,
                                  cards, jade_slots, last_unseen, login_server, login_text_frame,
-                                 masked, match_role, resource_bar, server_key)
+                                 masked, match_role, resource_bar, row_tops, server_key)
 from tasks.WantedQuests.assets import WantedQuestsAssets
 
 
@@ -251,21 +251,46 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             raise ScanError('已离开角色列表')
         image = self.device.image
 
+        tops = row_tops(image)
         words = []
         for item in self.role_ocr.detect_and_ocr(image, logDisplay=False):
             x, y = item.box.mean(axis=0) + self.role_ocr.roi[:2]
-            if item.score < 0.85 and 10 <= (y - 124) % 123 <= 42:
+            if item.score < 0.85 and any(10 <= y - top <= 42 for top in tops):
                 self.report.warnings.append(f'区服名请核对：{item.ocr_text}')
             if item.score < 0.6:
-                if not 88 <= (y - 124) % 123 <= 119:
+                if not any(88 <= y - top <= 119 for top in tops):
                     continue
                 self.report.warnings.append(f'角色名识别置信度低，请核对：{item.ocr_text}')
             words.append((int(x), int(y), item.ocr_text))
-        roster = cards(words, lambda x, y: card_appearance(image, x, y),
-                       lambda x, y: badge_level(image, x, y, self.role_ocr.model.ocr_single_line))
-        if len(roster) == 8:
-            self.report.warnings.append('已有角色占满一屏，屏幕外的角色尚未核实')
-        return roster
+        return cards(words, lambda x, y: card_appearance(image, x, y),
+                     lambda x, y: badge_level(image, x, y, self.role_ocr.model.ocr_single_line),
+                     tops=tops)
+
+    def next_role(self, progress):
+        previous = None
+        for page in range(24):
+            roster = self.role_page()
+            if not roster or any(not c.server or '未确认' in c.reason for c in roster):
+                progress.observe(roster)
+                self.frame(0.4)
+                roster = self.role_page()
+            if not roster:
+                raise ScanError('没有识别到角色，无法确认遍历完成')
+            target = progress.observe(roster)
+            if target:
+                return target
+            signature = [(server_key(c.server), c.x, c.y) for c in roster]
+            # At the end, a further upward swipe leaves the list unchanged.
+            if any(not c.server and '未确认' in c.reason for c in roster):
+                raise ScanError('有区服名称未识别，无法确认遍历完成')
+            if signature == previous or (page == 0 and len(roster) < 7
+                                         and max(c.y for c in roster) < 520):
+                return None
+            previous = signature
+            self.device.swipe(p1=(682, 523), p2=(680, 305), duration=0.24,
+                              control_name='jade_more_roles')
+            self.frame(0.8)
+        raise ScanError('未确认角色列表底部')
 
     def enter_role(self, card):
         self.frame()
@@ -310,54 +335,65 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         raise ScanError('悬赏面板未确认，无法统计')
 
     def scan_account(self, account):
-        self.open_roles(account)
-        roster = self.role_page()
-        if not roster:
-            raise ScanError('没有识别到角色')
-        pending = []
-        for card in roster:
-            if card.reason:
-                self.report.warnings.append(f'{masked(account)} {card.server} {card.name} · {card.reason}')
-            elif sum(c.key == card.key for c in roster) != 1:
-                self.report.warnings.append(f'{masked(account)} {card.server} 角色重复，已跳过')
-            else:
-                pending.append(card)
-        if not pending:
-            self.close_picker()
-            return
-        for index, target in enumerate(pending):
-            key = target.key
-            if index:
-                self.select_account(account)
-                self.open_roles(account)
-            # Last-played order changes after every login.
-            try:
-                current = match_role(target, self.role_page())
-                if current is None:
-                    self.frame(0.4)
-                    current = match_role(target, self.role_page())
-                if current is None or match_role(current, roster) != target:
-                    raise ScanError(f'{target.level}级角色复核失败，已跳过')
-                if current.key != key:
-                    logger.info(f'勾协统计 · 区服和等级复核通过：{target.name} → {current.name}')
-                self.enter_role(current)
-                count = self.count_jade()
-            except ScanError as error:
-                self.report.warnings.append(f'{masked(account)} {key[0]} {key[1]} · {error}')
-                logger.warning(self.report.warnings[-1])
+        progress = ServerProgress()
+        label = masked(account)
+        retries = 0
+        try:
+            for turn in range(128):
+                try:
+                    if turn:
+                        self.select_account(account)
+                    self.open_roles(account)
+                    target = self.next_role(progress)
+                except ScanError as error:
+                    self.close_picker()
+                    if retries >= 1 or not (self.login_dialog() or self.at_login() or self.at_courtyard()):
+                        raise
+                    retries += 1
+                    logger.warning(f'勾协统计 {label} · {error}，重新核对本账号')
+                    continue
+                if target is None:
+                    self.close_picker()
+                    if progress.pending and retries < 1:
+                        retries += 1
+                        logger.info(f'勾协统计 {label} · 重新查找未完成区服：{list(progress.pending)}')
+                        continue
+                    break
+                retries = 0
+                try:
+                    self.enter_role(target)
+                    count = self.count_jade()
+                except ScanError as error:
+                    progress.fail(target, str(error))
+                    logger.warning(f'勾协统计 {label} {target.server} · {error}')
+                    self.close_picker()
+                    if not (self.at_courtyard() or self.at_login()):
+                        raise
+                    continue
+                # A zero count is a successful scan. Selecting a card or merely
+                # entering the courtyard never completes a server.
+                progress.finish(target)
+                self.report.rows[account, server_key(target.server), target.name] = count
+                logger.info(f'勾协统计 {label} {target.server} {target.name} · {count} 个')
                 self.report.save('扫描中，结果未完整')
-                self.close_picker()
-                if not (self.at_courtyard() or self.at_login()):
-                    raise
-                continue
-            self.report.rows[(account,) + key] = count
-            logger.info(f'勾协统计 {masked(account)} {key[0]} {key[1]} · {count} 个')
+            else:
+                raise ScanError('本账号角色遍历达到保护上限')
+        finally:
+            summary = (f'{label} · 已查 {len(progress.done)} 个区服，'
+                       f'排除 {len(progress.excluded)} 个，未完成 {len(progress.pending)} 个')
+            logger.info(summary)
+            self.report.warnings.append(summary)
+            for server, reason in progress.pending.items():
+                self.report.warnings.append(f'{label} {server} · 未完成：{reason}')
+                logger.warning(self.report.warnings[-1])
             self.report.save('扫描中，结果未完整')
+        return not progress.pending
 
     def run(self):
         self.report = Report(self.config.config_name)
         self.report.save('扫描中，结果未完整')
         complete = False
+        incomplete = False
         try:
             self.visited = set()
             for _ in range(64):
@@ -368,8 +404,10 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                 self.visited.add(account)
                 logger.info(f'勾协统计 · 第 {len(self.visited)} 个账号 {masked(account)}')
                 try:
-                    self.scan_account(account)
+                    if not self.scan_account(account):
+                        incomplete = True
                 except ScanError as error:
+                    incomplete = True
                     self.report.warnings.append(f'{masked(account)} · {error}')
                     self.report.save('扫描中，结果未完整')
                     logger.warning(self.report.warnings[-1])
@@ -382,7 +420,9 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         except ScanError as error:
             self.report.warnings.append(str(error))
         finally:
-            state = '扫描结束' if complete else '已中断，结果未完整'
+            state = '已中断，结果未完整'
+            if complete:
+                state = '扫描结束，部分未完成' if incomplete else '扫描结束'
             for line in self.report.save(state):
                 logger.info(line)
         self.config.task_delay('JadeScan', success=complete, server=False)

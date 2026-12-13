@@ -106,13 +106,15 @@ def badge_level(image, x, y, recognize):
         return None
     cx, cy = badges[0]
     readings = []
-    for dx, dy in ((11, 8), (10, 7)):
+    for dx, dy in ((11, 8), (10, 7), (9, 7)):
         digits = 255 - strip[cy-dy:cy+dy+1, cx-dx:cx+dx+1]
         text, score = recognize(cv2.resize(digits, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC))
         if not score >= 0.8 or not re.fullmatch(r'[1-9][0-9]?', clean(text)):
-            return None
+            continue
         readings.append(int(clean(text)))
-    return readings[0] if readings[0] == readings[1] else None
+        if len(readings) == 2:
+            return readings[0] if readings[0] == readings[1] else None
+    return None
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,7 @@ class Card:
 
 def server_key(text):
     # Observed OCR variants of the same server on the picker and login page.
+    text = clean(text).replace('—', '-').replace('–', '-')
     return '静灵廷' if text in ('静灵廷', '瀞灵廷', '瀚灵廷') else text
 
 
@@ -139,29 +142,80 @@ def match_role(target, roster):
     if target.reason or target.level is None or target.level < 30:
         return None
     group = [c for c in roster if server_key(c.server) == server_key(target.server)]
-    exact = [c for c in group if c.name == target.name]
-    if exact:
-        candidate = exact[0] if len(exact) == 1 else None
-    else:
-        # Only tolerate one substituted character in a longer name when the
-        # server and level uniquely identify the role on this screen.
-        same_level = [c for c in group if c.level == target.level]
-        if len(same_level) != 1 or len(target.name) < 4:
-            return None
-        candidate = same_level[0]
-        if (len(candidate.name) != len(target.name)
-                or sum(a != b for a, b in zip(candidate.name, target.name)) != 1):
-            return None
-    if candidate and not candidate.reason and candidate.level == target.level:
+    if len(group) != 1:
+        return None
+    candidate = group[0]
+    if not candidate.reason and candidate.level == target.level:
         return candidate
     return None
 
 
-def cards(words, appearance, read_level):
+class ServerProgress:
+    """One character per server. A new checklist is created for each account/run."""
+    def __init__(self):
+        self.done = set()
+        self.pending = {}
+        self.eligible = set()
+        self.failures = {}
+        self.excluded = {}
+
+    def observe(self, roster):
+        candidates = {}
+        for card in roster:
+            key = server_key(card.server)
+            if not key or key in self.done:
+                continue
+            if card.reason:
+                if card.reason.startswith(('抢先体验服', '注销中')) or (
+                        card.level is not None and card.level < 30):
+                    # An inconsistent reading must not erase an eligible sighting.
+                    if key not in self.eligible:
+                        self.excluded[key] = card.reason
+                        self.pending.pop(key, None)
+                elif key not in self.excluded:
+                    self.pending.setdefault(key, card.reason)
+                continue
+            self.excluded.pop(key, None)
+            self.eligible.add(key)
+            self.pending.setdefault(key, '未完成悬赏检查')
+            if self.failures.get(key, 0) < 2 and match_role(card, roster):
+                candidates[key] = card
+        return min(candidates.values(), key=lambda c: self.failures.get(server_key(c.server), 0),
+                   default=None)
+
+    def fail(self, card, reason):
+        key = server_key(card.server)
+        self.failures[key] = self.failures.get(key, 0) + 1
+        self.pending[key] = reason
+
+    def finish(self, card):
+        key = server_key(card.server)
+        self.done.add(key)
+        self.pending.pop(key, None)
+
+
+def row_tops(image):
+    """Find the vertical phase of the two-column grid after a partial swipe."""
+    import numpy as np
+
+    offsets = []
+    for x in (421, 755):
+        bright = np.median(image[130:615, x+101:x+287, 1], axis=1) > 150
+        edges = np.flatnonzero(np.diff(np.r_[False, bright, False]))
+        for start, end in edges.reshape(-1, 2):
+            if 72 <= end - start <= 96 and end < len(bright):
+                offsets.append((int(end) - 89 + 62) % 124 - 62)
+    offset = int(np.median(offsets)) if offsets else 0
+    if abs(offset) <= 8:
+        return (124, 247, 370, 493)
+    # Disregard clipped cards. Consecutive views overlap by about two rows.
+    return tuple(y for y in range(125 + offset, 502, 124) if y >= 120)
+
+
+def cards(words, appearance, read_level, tops=(124, 247, 370, 493)):
     """OCR boxes use screen coordinates. The game centers a fixed 16:9 panel."""
     result = []
-    for row in range(4):
-        top = 124 + 123 * row
+    for top in tops:
         for left in (421, 755):
             lines = sorted((x, y - top, clean(t)) for x, y, t in words
                            if left <= x < left + 309 and top <= y < top + 121)
@@ -177,7 +231,7 @@ def cards(words, appearance, read_level):
                 reason = '注销中或状态异常'
             elif any(s in server for s in ('体验', '抢先', '體驗', '搶先', '验服', '先体')):
                 reason = '抢先体验服'
-            elif not bright or len(server) < 2 or not name:
+            elif not bright or len(server) < 2:
                 reason = '角色卡片未确认'
             elif (level := read_level(left, top)) is None:
                 reason = '等级未确认，已跳过'
@@ -185,7 +239,7 @@ def cards(words, appearance, read_level):
                 reason = f'{level} 级，低于 30 级'
             else:
                 reason = ''
-            result.append(Card(server, name, left + 151, top + 40, reason, level))
+            result.append(Card(server, name or '角色名未识别', left + 151, top + 40, reason, level))
     return result
 
 
