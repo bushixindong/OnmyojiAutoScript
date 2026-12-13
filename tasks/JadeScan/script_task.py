@@ -8,7 +8,8 @@ from tasks.Component.SwitchAccount.login_account import LoginAccount
 from tasks.GameUi.assets import GameUiAssets
 from tasks.Restart.assets import RestartAssets
 from tasks.JadeScan.scan import (Report, account_key, account_rows, badge_level, card_appearance,
-                                 cards, jade_slots, last_unseen, login_server, masked, resource_bar)
+                                 cards, jade_slots, last_unseen, login_server, login_text_frame,
+                                 masked, resource_bar)
 from tasks.WantedQuests.assets import WantedQuestsAssets
 
 
@@ -33,7 +34,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
     role_ocr = RuleOcr(roi=(418, 131, 641, 481), area=(418, 131, 641, 481),
                        mode='Full', method='Default', keyword='', name='jade_role_cards')
     role_ocr.score = 0.5
-    login_ocr = RuleOcr(roi=(490, 507, 302, 128), area=(490, 507, 302, 128),
+    login_ocr = RuleOcr(roi=(490, 498, 302, 137), area=(490, 498, 302, 137),
                         mode='Full', method='Default', keyword='', name='jade_login_server')
 
     def at_login(self):
@@ -102,9 +103,9 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                 self.click(self.C_SA_EG_PROFILE_PHOTO, interval=3)
         raise ScanError('无法打开已保存账号列表，请从庭院或登录页启动')
 
-    def words(self, rule):
+    def words(self, rule, image=None):
         x, y = rule.roi[:2]
-        for item in rule.detect_and_ocr(self.device.image, logDisplay=False):
+        for item in rule.detect_and_ocr(self.device.image if image is None else image, logDisplay=False):
             xs, ys = zip(*item.box)
             yield (int(x + (min(xs) + max(xs)) / 2),
                    int(y + (min(ys) + max(ys)) / 2), item.ocr_text)
@@ -187,26 +188,39 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             raise ScanError('账号选择未确认')
         self.open_role_picker()
 
+    def read_login_server(self):
+        return login_server(self.words(self.login_ocr, login_text_frame(self.device.image)))
+
     def open_role_picker(self):
-        previous = None
+        ready = False
         taps = 0
-        for _ in range(30):
+        for attempt in range(12):
             self.frame(0.7)
             if self.appear(self.O_SA_CHECK_SELECT_SVR):
                 self.frame(0.7)
                 if self.appear(self.O_SA_CHECK_SELECT_SVR):
                     return
-            server = None if self.login_dialog() else login_server(self.words(self.login_ocr))
-            if server and previous == server[0] and taps < 3:
-                name, x, y = server
-                logger.info(f'勾协统计 · 点击区服「{name}」打开已有角色')
-                self.device.click(x, y)
-                taps += 1
-                previous = None
-                sleep(1)
-            else:
-                previous = server[0] if server else None
-        raise ScanError('点击区服后未进入已有角色' if taps else '未识别到登录页区服名称')
+                ready = False
+                continue
+            if taps == 3:
+                break
+            if self.login_dialog() or not self.appear(RestartAssets.O_LOGIN_ENTER_GAME):
+                ready = False
+                if attempt in (2, 6):
+                    logger.warning('勾协统计 · 等待登录页进入游戏按钮')
+                continue
+            if not ready:
+                ready = True
+                continue
+            # Both controls open the same picker. Never depend on server OCR
+            # until a specific role has actually been selected.
+            x, label = (610, '区服名') if taps == 1 else (748, '切换')
+            logger.info(f'勾协统计 · 点击「{label}」打开已有角色')
+            self.device.click(x, 532)
+            taps += 1
+            ready = False
+            sleep(1)
+        raise ScanError('点击切换后未进入已有角色' if taps else '未确认游戏登录页')
 
     def role_page(self):
         if not self.appear(self.O_SA_CHECK_SELECT_SVR):
@@ -241,10 +255,14 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                 break
         else:
             raise ScanError('未返回登录界面')
-        self.frame(0.8)
-        server = login_server(self.words(self.login_ocr))
-        if not server or server[0] != card.server:
-            raise ScanError('区服复核失败，未进入游戏')
+        for attempt in range(3):
+            self.frame(0.8 if attempt == 0 else 0.4)
+            server = self.read_login_server()
+            if server and server[0] == card.server:
+                break
+        else:
+            actual = server[0] if server else '未识别'
+            raise ScanError(f'区服复核失败，预期「{card.server}」，读到「{actual}」，未进入游戏')
         login = ScanLogin(self.config, self.device)
         login.set_specific_usr(card.name)
         login.app_handle_login()
@@ -298,6 +316,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                 count = self.count_jade()
             except ScanError as error:
                 self.report.warnings.append(f'{masked(account)} {key[0]} {key[1]} · {error}')
+                logger.warning(self.report.warnings[-1])
                 self.report.save('扫描中，结果未完整')
                 if not (self.at_courtyard() or self.at_login()):
                     raise

@@ -8,6 +8,19 @@ from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_s
 
 
 class JadeScanTest(unittest.TestCase):
+    def test_login_ocr_excludes_switch_without_changing_source(self):
+        import numpy as np
+        from tasks.JadeScan.scan import login_text_frame
+
+        image = np.ones((720, 1280, 3), dtype=np.uint8)
+        frame = login_text_frame(image)
+        self.assertFalse(frame[525, 680:792].any())
+        self.assertTrue(frame[525, 560:670].all())
+        self.assertTrue(frame[595, 560:730].all())
+        self.assertTrue(image.all())
+        for name, x, y in [('良夜之畔', 615, 525), ('永远的平安京', 586, 540)]:
+            self.assertEqual(login_server([(x, y, name), (636, 595, '进入游戏')]), (name, x, y))
+
     def test_resource_icons(self):
         import numpy as np
         from tasks.JadeScan.scan import resource_bar

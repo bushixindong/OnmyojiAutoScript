@@ -66,6 +66,14 @@ def resource_bar(image):
     return sum((coin, jade, sushi)) >= 2
 
 
+def login_text_frame(image):
+    # Keep the complete Enter button, but exclude the emblem and 切换 on
+    # the row above. OCR otherwise joins them to short server names.
+    frame = image.copy()
+    frame[498:563, 680:792] = 0
+    return frame
+
+
 def login_server(words):
     """Require the login controls, then target only the server label above Enter."""
     words = [(x, y, clean(t)) for x, y, t in words]
