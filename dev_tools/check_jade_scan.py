@@ -4,10 +4,18 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_slots, last_unseen
+from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_slots, last_unseen, login_server
 
 
 class JadeScanTest(unittest.TestCase):
+    def test_click_server_name_above_enter(self):
+        words = [(586, 540, '永远的平安京'), (748, 538, '切换'), (638, 594, '进入游戏')]
+        self.assertEqual(login_server(iter(words)), ('永远的平安京', 586, 540))
+        self.assertIsNone(login_server(words[1:]))
+        self.assertIsNone(login_server(words[:2]))
+        self.assertIsNone(login_server(words + [(630, 534, '其他文字')]))
+        self.assertIsNone(login_server([(284, 162, '已有角色')]))
+
     def test_existing_roles(self):
         # Relative positions from the user's 2800x1280 "已有角色" panel.
         words = []
@@ -20,18 +28,27 @@ class JadeScanTest(unittest.TestCase):
         def appearance(x, y):
             return y < 493, y == 493 and x == 421
 
-        result = cards(words, appearance)
+        result = cards(words, appearance, lambda x, y: 60)
         self.assertEqual([c.key for c in result if not c.reason],
                          [(server, f'角色{i}') for i, server in enumerate(servers[:5])])
         self.assertIn('注销', result[-1].reason)
         self.assertIn('体验', result[-2].reason)
 
+    def test_minimum_level(self):
+        words = [(580, 151, '春之樱'), (580, 226, '60小号')]
+        for level in (1, 22, 29, 30, 31, 60, None):
+            with self.subTest(level=level):
+                card = cards(words, lambda x, y: (True, False),
+                             lambda x, y: level)[0]
+                self.assertEqual(card.level, level)
+                self.assertEqual(bool(card.reason), level is None or level < 30)
+
     def test_unsafe_cards(self):
         for label in ('注销中', '注 销', '销中'):
             words = [(580, 151, '春之樱'), (580, 226, '小号'), (680, 202, label)]
-            self.assertTrue(cards(words, lambda x, y: (True, False))[0].reason)
-        self.assertTrue(cards([(580, 226, '小号')], lambda x, y: (True, False))[0].reason)
-        self.assertTrue(cards(words[:-1], lambda x, y: (False, False))[0].reason)
+            self.assertTrue(cards(words, lambda x, y: (True, False), lambda x, y: 60)[0].reason)
+        self.assertTrue(cards([(580, 226, '小号')], lambda x, y: (True, False), lambda x, y: 60)[0].reason)
+        self.assertTrue(cards(words[:-1], lambda x, y: (False, False), lambda x, y: 60)[0].reason)
 
     def test_invite_and_reward_must_match_same_slot(self):
         visible = {'I_WQ_INVITE_2', 'I_WQ_COOPERATION_TYPE_JADE_1'}

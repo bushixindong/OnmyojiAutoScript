@@ -47,12 +47,45 @@ def last_unseen(rows, visited):
     return next((key for key in reversed(rows) if key not in visited), None)
 
 
+def login_server(words):
+    """Require the login controls, then target only the server label above Enter."""
+    words = [(x, y, clean(t)) for x, y, t in words]
+    if not any(560 <= x <= 720 and 570 <= y <= 620 and '进入' in t for x, y, t in words):
+        return None
+    labels = [(t, x, y) for x, y, t in words
+              if 510 <= x <= 675 and 518 <= y <= 553 and len(t) >= 2
+              and '切换' not in t and '进入' not in t]
+    return labels[0] if len(labels) == 1 else None
+
+
 def card_appearance(image, x, y):
     # Cancellation dims the card and adds an orange warning near its lower right.
     panel = image[y+12:y+85, x+100:x+293, :3]
     patch = panel[46:, 85:].astype('int16')
     orange = (patch[:, :, 0] > 145) & (patch[:, :, 0] - patch[:, :, 1] > 45)
     return (panel[:, :, 1] > 155).mean() > 0.6, orange.sum() > 35
+
+
+def badge_level(image, x, y, recognize):
+    """The dark level diamond shifts horizontally with the name length."""
+    import cv2
+
+    strip = image[y+83:y+125, x+30:x+175, :3]
+    mask = (strip.max(axis=2) < 90).astype('uint8')
+    stats = cv2.connectedComponentsWithStats(mask)[2]
+    badges = [(a + w // 2, b + h // 2) for a, b, w, h, area in stats[1:]
+              if 22 <= w <= 31 and 22 <= h <= 31 and 155 <= area <= 480]
+    if len(badges) != 1:
+        return None
+    cx, cy = badges[0]
+    readings = []
+    for dx, dy in ((11, 8), (10, 7)):
+        digits = 255 - strip[cy-dy:cy+dy+1, cx-dx:cx+dx+1]
+        text, score = recognize(cv2.resize(digits, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC))
+        if not score >= 0.8 or not re.fullmatch(r'[1-9][0-9]?', clean(text)):
+            return None
+        readings.append(int(clean(text)))
+    return readings[0] if readings[0] == readings[1] else None
 
 
 @dataclass(frozen=True)
@@ -62,13 +95,14 @@ class Card:
     x: int
     y: int
     reason: str
+    level: int | None
 
     @property
     def key(self):
         return self.server, self.name
 
 
-def cards(words, appearance):
+def cards(words, appearance, read_level):
     """OCR boxes use screen coordinates. The game centers a fixed 16:9 panel."""
     result = []
     for row in range(4):
@@ -83,15 +117,20 @@ def cards(words, appearance):
             name = ''.join(t for x, y, t in lines if 88 <= y <= 119)
             name = re.sub(r'^[【(\[<]?\d{1,2}[】)\]>]?', '', name)
             status = ''.join(t for _, _, t in lines)
+            level = None
             if '注销' in status or '销中' in status or warning:
                 reason = '注销中或状态异常'
             elif any(s in server for s in ('体验', '抢先', '體驗', '搶先', '验服', '先体')):
                 reason = '抢先体验服'
             elif not bright or len(server) < 2 or not name:
                 reason = '角色卡片未确认'
+            elif (level := read_level(left, top)) is None:
+                reason = '等级未确认，已跳过'
+            elif level < 30:
+                reason = f'{level} 级，低于 30 级'
             else:
                 reason = ''
-            result.append(Card(server, name, left + 151, top + 40, reason))
+            result.append(Card(server, name, left + 151, top + 40, reason, level))
     return result
 
 
