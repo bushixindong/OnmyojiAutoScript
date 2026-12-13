@@ -8,7 +8,7 @@ from tasks.Component.SwitchAccount.login_account import LoginAccount
 from tasks.GameUi.assets import GameUiAssets
 from tasks.Restart.assets import RestartAssets
 from tasks.JadeScan.scan import (Report, account_key, account_rows, badge_level, card_appearance,
-                                 cards, jade_slots, last_unseen, login_server, masked)
+                                 cards, jade_slots, last_unseen, login_server, masked, resource_bar)
 from tasks.WantedQuests.assets import WantedQuestsAssets
 
 
@@ -61,10 +61,21 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             raise ScanError('有外部协作邀请，暂停扫描')
         return image
 
-    def wait_for(self, rule, message, attempts=20):
-        for _ in range(attempts):
+    def at_courtyard(self):
+        if self.appear(self.I_CHECK_MAIN):
+            return True
+        # A resource bar alone can also occur outside the courtyard.
+        for attempt in range(2):
+            if attempt:
+                self.frame(0.2)
+            if not resource_bar(self.device.image) or not self.appear(self.I_MAIN_GOTO_SHIKIGAMI_RECORDS):
+                return False
+        return True
+
+    def wait_courtyard(self, message):
+        for _ in range(20):
             self.frame()
-            if self.appear(rule):
+            if self.at_courtyard():
                 return
         raise ScanError(message)
 
@@ -87,7 +98,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                 self.appear_then_click(self.I_SA_USER_CENTER, interval=3)
             elif self.at_login():
                 self.click(self.C_SA_LOGIN_FORM_USER_CENTER, interval=3)
-            elif self.appear(self.I_CHECK_MAIN):
+            elif self.at_courtyard():
                 self.click(self.C_SA_EG_PROFILE_PHOTO, interval=3)
         raise ScanError('无法打开已保存账号列表，请从庭院或登录页启动')
 
@@ -112,31 +123,50 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         # for a new account. For another role keep the same verified account.
         reverse = False
         previous = None
+        stalled = 0
         for _ in range(48):
             rows, footer = self.account_page()
+            key = target if target in rows else None
+            if target is None and (reverse or footer):
+                key = last_unseen(rows, self.visited)
+            if key:
+                self.frame(0.25)
+                check, still_bottom = self.account_page()
+                if (key not in check or abs(check[key][1] - rows[key][1]) > 5
+                        or footer != still_bottom
+                        or (target is None and key != last_unseen(check, self.visited))):
+                    # Inertia can carry the final row into view between frames.
+                    previous = None
+                    stalled = 0
+                    continue
+                self.device.click(*check[key])
+                return key
             if footer and target is None and not reverse:
                 reverse = True
                 previous = None
-            key = target if target in rows else None
-            if reverse:
-                key = last_unseen(rows, self.visited)
-            if key:
-                self.frame()
-                check, still_bottom = self.account_page()
-                if (key not in check or abs(check[key][1] - rows[key][1]) > 5
-                        or footer != still_bottom):
-                    raise ScanError('账号列表仍在移动')
-                self.device.click(*check[key])
-                return key
             positions = [(k, y) for k, (_, y) in rows.items()]
+            if target is None and not reverse and (not rows or previous == positions) and stalled < 2:
+                # A fast-moving list may briefly yield no complete OCR rows.
+                stalled += 1
+                previous = positions
+                self.frame(0.35)
+                continue
+            stalled = 0
             if previous == positions or (footer and target is not None):
                 if reverse and rows and self.visited:
                     self.click(self.C_SA_LOGIN_FORM_ACCOUNT_CLOSE_BTN)
                     return None
                 raise ScanError('未能确认账号或列表底部')
             previous = positions
-            self._drag_account_list(reverse=reverse)
-            self.frame(0.8)
+            if target is None and not reverse:
+                # Only accelerate when seeking the end. Control.swipe multiplies
+                # ADB duration by 2.5, giving a 250 ms gesture on Android.
+                self.device.swipe(p1=(634, 585), p2=(637, 290), duration=0.10,
+                                  control_name='jade_account_to_bottom')
+                self.frame(0.22)
+            else:
+                self._drag_account_list(reverse=reverse)
+                self.frame(0.8)
         raise ScanError('账号列表超过扫描上限')
 
     def open_roles(self, account):
@@ -218,7 +248,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         login = ScanLogin(self.config, self.device)
         login.set_specific_usr(card.name)
         login.app_handle_login()
-        self.wait_for(self.I_CHECK_MAIN, '未进入庭院')
+        self.wait_courtyard('未进入庭院')
 
     def count_jade(self):
         previous = None
@@ -228,10 +258,10 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                 slots = jade_slots(lambda name: self.appear(getattr(self, name)))
                 if slots == previous and self.appear(self.I_UI_BACK_RED):
                     self.click(self.I_UI_BACK_RED)
-                    self.wait_for(self.I_CHECK_MAIN, '未能关闭悬赏面板')
+                    self.wait_courtyard('未能关闭悬赏面板')
                     return len(slots)
                 previous = slots
-            elif self.appear(self.I_CHECK_MAIN):
+            elif self.at_courtyard():
                 previous = None
                 if not self.appear_then_click(self.I_WQ_SEAL, interval=2):
                     self.appear_then_click(self.I_WQ_DONE, interval=2)
@@ -269,7 +299,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             except ScanError as error:
                 self.report.warnings.append(f'{masked(account)} {key[0]} {key[1]} · {error}')
                 self.report.save('扫描中，结果未完整')
-                if not (self.appear(self.I_CHECK_MAIN) or self.at_login()):
+                if not (self.at_courtyard() or self.at_login()):
                     raise
                 continue
             self.report.rows[(account,) + key] = count
@@ -295,7 +325,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                     self.report.warnings.append(f'{masked(account)} · {error}')
                     self.report.save('扫描中，结果未完整')
                     logger.warning(self.report.warnings[-1])
-                    if not (self.login_dialog() or self.appear(self.I_CHECK_MAIN)
+                    if not (self.login_dialog() or self.at_courtyard()
                             or self.at_login()):
                         break
             else:

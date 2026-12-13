@@ -47,6 +47,25 @@ def last_unseen(rows, visited):
     return next((key for key in reversed(rows) if key not in visited), None)
 
 
+def resource_bar(image):
+    """Count icon colors in the fixed 720p HUD, excluding the changing balances."""
+    import cv2
+
+    if image.shape[:2] != (720, 1280):
+        return False
+    hsv = cv2.cvtColor(image[:52], cv2.COLOR_RGB2HSV)
+
+    def pixels(area, lower, upper):
+        return cv2.countNonZero(cv2.inRange(area, lower, upper))
+
+    coin = pixels(hsv[15:50, 491:524], (14, 75, 165), (32, 255, 255)) >= 460
+    jade = pixels(hsv[15:43, 666:697], (0, 130, 155), (9, 255, 255)) >= 215
+    # Sushi has an orange topping and a dark seaweed base.
+    sushi = (pixels(hsv[15:37, 845:877], (6, 110, 170), (22, 255, 255)) >= 270
+             and pixels(hsv[38:50, 850:875], (0, 0, 0), (179, 255, 65)) >= 100)
+    return sum((coin, jade, sushi)) >= 2
+
+
 def login_server(words):
     """Require the login controls, then target only the server label above Enter."""
     words = [(x, y, clean(t)) for x, y, t in words]

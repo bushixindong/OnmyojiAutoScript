@@ -8,6 +8,22 @@ from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_s
 
 
 class JadeScanTest(unittest.TestCase):
+    def test_resource_icons(self):
+        import numpy as np
+        from tasks.JadeScan.scan import resource_bar
+
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        image[15:50, 491:524] = (232, 186, 76)
+        self.assertFalse(resource_bar(image))
+        image[15:43, 666:697] = (210, 34, 24)
+        self.assertTrue(resource_bar(image))
+        image[15:50, 491:524] = 0
+        image[15:37, 845:877] = (234, 130, 52)
+        self.assertTrue(resource_bar(image))
+        image[38:50, 850:875] = 255
+        self.assertFalse(resource_bar(image))
+        self.assertFalse(resource_bar(image[:360]))
+
     def test_click_server_name_above_enter(self):
         words = [(586, 540, '永远的平安京'), (748, 538, '切换'), (638, 594, '进入游戏')]
         self.assertEqual(login_server(iter(words)), ('永远的平安京', 586, 540))
