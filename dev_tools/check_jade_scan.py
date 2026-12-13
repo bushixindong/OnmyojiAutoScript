@@ -8,6 +8,56 @@ from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_s
 
 
 class JadeScanTest(unittest.TestCase):
+    def test_relogin_budget_per_server(self):
+        from tasks.JadeScan.scan import Card, ServerProgress
+
+        first = Card('全球国际区', '甲', 572, 287, '', 55)
+        second = Card('天籁和音', '乙', 572, 410, '', 30)
+        progress = ServerProgress()
+        self.assertEqual([progress.blank_retry(first) for _ in range(3)], [1, 2, 3])
+        self.assertFalse(progress.done)
+        self.assertEqual(progress.blank_retry(second), 1)
+        self.assertEqual(progress.blank_retry(first), 0)
+        progress.finish(first)
+        self.assertEqual(progress.observe([first, second]), second)
+        self.assertEqual(ServerProgress().blank_retry(first), 1)
+
+    def test_truncated_email_requires_fresh_selection(self):
+        from tasks.JadeScan.scan import selected_account_matches
+
+        account = 'example@163.com'
+        self.assertTrue(selected_account_matches(account, account))
+        self.assertFalse(selected_account_matches('example@163...', account))
+        self.assertTrue(selected_account_matches('example@163…', account, True))
+        for wrong in ('other@163...', 'example@126...', 'example@16...', 'example', ''):
+            self.assertFalse(selected_account_matches(wrong, account, True))
+
+    def test_blank_and_partial_wanted_panels(self):
+        import numpy as np
+        from tasks.JadeScan.scan import wanted_state
+
+        image = np.full((720, 1280, 3), 100, dtype=np.uint8)
+        def read(_):
+            return '悬赏封印', 0.95
+        self.assertIsNone(wanted_state(image, read))
+        image[94:123, 1199:1227] = (184, 125, 134)
+        self.assertIsNone(wanted_state(image, lambda _: ('其他界面', 1)))
+        self.assertEqual(wanted_state(image, read, trace=True), 'blank')
+        image[140:580:8, 121:360] = 255
+        self.assertEqual(wanted_state(image, read), 'loading')
+        image[140:580:8, 121:1168] = 255
+        self.assertEqual(wanted_state(image, read), 'ready')
+
+    def test_login_notices(self):
+        import numpy as np
+        from tasks.Component.Login.courtyard import login_notice
+
+        image = np.full((720, 1280, 3), 240, dtype=np.uint8)
+        self.assertEqual(login_notice(image, lambda _: ('个性化内容推荐', .9)), 'privacy')
+        self.assertIsNone(login_notice(image, lambda _: ('普通公告', 1)))
+        image[487:511] = 0
+        self.assertEqual(login_notice(image, lambda _: ('点击任意位置继续', .8)), 'guide')
+
     def test_account_server_progress(self):
         from dataclasses import replace
         from tasks.JadeScan.scan import Card, ServerProgress

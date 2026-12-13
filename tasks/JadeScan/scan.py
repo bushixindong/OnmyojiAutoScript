@@ -19,6 +19,38 @@ def account_key(text):
     return ''
 
 
+def selected_account_matches(text, account, freshly_selected=False):
+    if account and account_key(text) == account:
+        return True
+    # Accept the SDK's ellipsis only immediately after selecting the full row.
+    if not freshly_selected or '@' not in account:
+        return False
+    local, domain = account.split('@', 1)
+    prefix = local + '@' + domain.rsplit('.', 1)[0]
+    return clean(text).lower().rstrip('.') == prefix
+
+
+def wanted_state(image, read_line, trace=False):
+    """None = not confirmed, loading = partial, blank = no cards, ready = populated."""
+    import cv2
+
+    red, green, _ = image[94:123, 1199:1227].mean(axis=(0, 1))
+    if red < 125 or red - green < 32:
+        return None
+    if not trace:
+        title, score = read_line(image[45:89, 572:710])
+        if not (score >= 0.6 and title.startswith('悬') and title.endswith('封印')):
+            return None
+    # The empty parchment is low contrast even when the tracker is visible.
+    edges = cv2.Canny(image[135:591, 121:1168], 55, 120)
+    bands = [edges[:, x:x + 238].mean() for x in (0, 269, 539, 809)]
+    if max(bands) < 2:
+        return 'blank'
+    if min(bands) >= 5:
+        return 'ready'
+    return 'loading'
+
+
 def masked(account):
     if '@' in account:
         return account[:2] + '***' + account.split('@')[0][-3:]
@@ -156,6 +188,7 @@ class ServerProgress:
         self.done = set()
         self.pending = {}
         self.eligible = set()
+        self.blanks = {}
         self.failures = {}
         self.excluded = {}
 
@@ -182,6 +215,15 @@ class ServerProgress:
                 candidates[key] = card
         return min(candidates.values(), key=lambda c: self.failures.get(server_key(c.server), 0),
                    default=None)
+
+    def blank_retry(self, card):
+        """Return the next relogin number, or zero after three blank relogins."""
+        key = server_key(card.server)
+        self.blanks[key] = self.blanks.get(key, 0) + 1
+        if self.blanks[key] > 3:
+            return 0
+        self.pending[key] = '悬赏空白，等待重新登录'
+        return self.blanks[key]
 
     def fail(self, card, reason):
         key = server_key(card.server)

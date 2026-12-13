@@ -4,7 +4,7 @@
 from module.base.timer import Timer
 from module.exception import RequestHumanTakeover, GameTooManyClickError, GameStuckError
 from module.logger import logger
-from tasks.Component.Login.courtyard import needs_scroll
+from tasks.Component.Login.courtyard import login_notice, needs_scroll
 from tasks.GameUi.assets import GameUiAssets
 from tasks.GameUi.chess_battle import ChessBattleNavigationMixin
 from tasks.Restart.assets import RestartAssets
@@ -45,6 +45,13 @@ class LoginService(
                 orientation_timer.reset()
 
             self.screenshot()
+            notice = login_notice(self.device.image, self.O_LOGIN_ENTER_GAME.model.ocr_single_line)
+            if notice == 'privacy':
+                logger.warning('请手动选择个性化内容推荐设置后再启动')
+                raise RequestHumanTakeover
+            if notice == 'guide':
+                self.device.click(640, 484)
+                continue
             if self.appear_then_click(
                 self.I_RETURN_CHESS_CANCEL,
                 interval=0.8,

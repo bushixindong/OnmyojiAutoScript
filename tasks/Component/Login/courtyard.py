@@ -1,6 +1,20 @@
 """Courtyard indicators that remain visible with the bottom scroll folded."""
 
 
+def login_notice(image, read_line):
+    if image.shape[:2] != (720, 1280):
+        return None
+    if image[120:450:5, 195:1074:5].mean() > 185 and image[487:511, 420:880].mean() > 205:
+        title, score = read_line(image[57:105, 496:784])
+        if score >= 0.65 and '个性化内容推荐' in title:
+            return 'privacy'
+    if image[250:430:5, 480:880:5].mean() > 145 and image[487:511, 420:880].mean() < 75:
+        hint, score = read_line(image[465:501, 540:740])
+        if score >= 0.55 and '点击任意位置' in hint:
+            return 'guide'
+    return None
+
+
 def courtyard_header(task):
     from tasks.Component.GeneralBuff.assets import GeneralBuffAssets
     from tasks.DailyTrifles.assets import DailyTriflesAssets
