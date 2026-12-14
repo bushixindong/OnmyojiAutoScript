@@ -337,8 +337,10 @@ class ChessStateLoopMixin:
                             and self.chess_state.health_read_round != round_no):
                         if not self._ensure_shop_closed():
                             continue
-                    self.purchase_lineup_cards_once()
-                    self._run_preparation_economy_until_time_limit()
+                    if not self._prepare_before_shop():
+                        continue
+                    if self.purchase_lineup_cards_once() is not None:
+                        self._run_preparation_economy_until_time_limit()
                     if not self._is_preparation_mode():
                         time.sleep(self.SLOW_POLL_INTERVAL)
                         continue

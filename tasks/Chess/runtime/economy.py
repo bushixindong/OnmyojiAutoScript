@@ -1174,6 +1174,13 @@ class ChessEconomyMixin:
                 return 'blocked'
 
             operation = self._next_economy_operation(level)
+            if operation == 'refresh':
+                hand = self._hand_capacity_count()
+                if hand >= 9:
+                    logger.warning(f'Pause Chess refresh: hand={hand}/10, gold={gold}, '
+                                   f'level={level}, deployed={sorted(self._board_lineup_names)}')
+                    self._finish_economy_cycle('reserve hand space for deployment')
+                    return 'complete'
             if not self._can_execute_economy_operation(level, gold, operation):
                 self._finish_economy_cycle(
                     f'budget limit reached, level={level}, gold={gold}, '

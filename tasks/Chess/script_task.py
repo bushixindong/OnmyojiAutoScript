@@ -13,6 +13,7 @@ from tasks.Chess.runtime.hand_operations import ChessHandOperationsMixin
 from tasks.Chess.runtime.hyakki_draft import ChessHyakkiDraftMixin
 from tasks.Chess.runtime.ocr_v6 import ChessV6OcrMixin
 from tasks.Chess.runtime.recognition import ChessRecognitionMixin
+from tasks.Chess.runtime.recovery import ChessRecoveryMixin
 from tasks.Chess.runtime.round_state import ChessRoundStateMixin
 from tasks.Chess.runtime.settings import ChessRuntimeSettings
 from tasks.Chess.runtime.state_loop import ChessStateLoopMixin
@@ -26,6 +27,7 @@ class ChessLegacyScriptTask(
     ChessV6OcrMixin,
     ChessHyakkiDraftMixin,
     ChessRecognitionMixin,
+    ChessRecoveryMixin,
     ChessHandOperationsMixin,
     ChessRoundStateMixin,
     ChessEconomyMixin,
@@ -375,10 +377,12 @@ class ChessLegacyScriptTask(
                     continue
 
                 if phase == 'await_preparation':
-                    # 回合开始先独立购买一次：开商店、扫商店、买目标。
+                    # 先处理积压手牌，再独立购买一次。
                     # 12 秒保护只约束后面的升级/刷新循环，不影响这次买卡。
-                    self.purchase_lineup_cards_once()
-                    self._run_preparation_economy_until_time_limit()
+                    if not self._prepare_before_shop():
+                        continue
+                    if self.purchase_lineup_cards_once() is not None:
+                        self._run_preparation_economy_until_time_limit()
                     if not self._is_preparation_mode():
                         time.sleep(self.SLOW_POLL_INTERVAL)
                         continue
@@ -425,6 +429,11 @@ class ChessLegacyScriptTask(
             return False
         # deploy_shikigami_from_hand 内部负责确认商店关闭、人数上限和
         # 每次拖动后的重新定位，准备阶段不重复实现这些约束。
+        if self._hand_capacity_count() >= 10:
+            self._relieve_hand_pressure()
+        if not self._is_preparation_mode():
+            return False
+        self._audit_board_positions()
         self.deploy_shikigami_from_hand()
         if self._is_shop_open() or not self._is_preparation_mode():
             logger.warning(
@@ -438,7 +447,10 @@ class ChessLegacyScriptTask(
             for name in getattr(self, '_board_lineup_names', set())
             if name in self.shikigami_deploy_positions
         }
-        self.equip_souls_from_hand(verified_board_names)
+        if self._hand_capacity_count() >= 9:
+            self._relieve_hand_pressure()
+        else:
+            self.equip_souls_from_hand(verified_board_names)
         return self._is_preparation_mode()
 
     @economy_scope
@@ -492,7 +504,8 @@ class ChessLegacyScriptTask(
             return
         # 与备阶段使用同一入口：先确保商店打开并购买当前体系卡，
         # 再根据金币门槛进入升级/刷新循环。
-        self.purchase_lineup_cards_once()
+        if self.purchase_lineup_cards_once() is None:
+            return
         if self._read_chess_mode() != '战':
             return
         self._schedule_economy_cycle()

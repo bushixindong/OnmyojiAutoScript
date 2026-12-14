@@ -65,6 +65,9 @@ class ChessGameState:
     # 棋盘识别只在备阶段可用，战阶段无法直接读棋盘。
     board_position_snapshot: dict[str, Any] | None = None
     board_actual_positions: dict[str, int] = field(default_factory=dict)
+    board_missing_once: set[str] = field(default_factory=set)
+    board_audit_round: int | None = None
+    board_audit_cursor: int = 0
     player_deployed_positions: set[int] = field(default_factory=set)
     board_shikigami_attributes: dict[str, Any] = field(default_factory=dict)
     board_special_units: dict[str, Any] = field(default_factory=dict)

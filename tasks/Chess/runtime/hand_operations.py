@@ -16,6 +16,7 @@ from module.atom.image import RuleImage
 from module.exception import GameStuckError
 from module.logger import logger
 from tasks.Chess.runtime.cache import same_frame, economy_action_allowed, timed_action
+from tasks.Chess.strategy.arakawa import deployment_priorities
 from tasks.Chess.strategy.grigri import (
     grigri_bond_name,
     lineup_bond_context,
@@ -261,35 +262,10 @@ class ChessHandOperationsMixin:
         )
 
     def sell_one_lineup_hand_card(self) -> dict | None:
-        """紧急清理后仍然手满时，出售最右侧的已识别阵容式神。"""
-        hand_cards = self._hand_card_detections()
-        if not hand_cards:
-            logger.warning(
-                'Chess hand is full but no hand-card anchor was detected'
-            )
+        """只出售已确认满星的多余卡或手牌中较低星的重复卡。"""
+        identity = self._surplus_lineup_card()
+        if identity is None:
             return None
-
-        lineup_names = set(self.shikigami_deploy_positions)
-        candidates = []
-        for card in hand_cards:
-            identity = self.classify_hand_card(card['roi'])
-            if (
-                identity['type'] == 'shikigami'
-                and identity['name'] in lineup_names
-                and not self._sale_target_blocked(identity)
-            ):
-                candidates.append(identity)
-        if not candidates:
-            logger.warning(
-                'Chess hand remains full but no recognized lineup card '
-                'is available for emergency sale'
-            )
-            return None
-
-        identity = max(
-            candidates,
-            key=lambda item: item['position'][0],
-        )
         position = identity['position']
         outcome = self._sell_hand_card_confirmed(identity, require_full=True)
         if outcome == 'space':
@@ -777,8 +753,8 @@ class ChessHandOperationsMixin:
                            and actual_position == set_index)
         board_star_before = self._board_set_star(set_index) if same_board_unit else None
         target_occupied_before = self._board_set_has_shikigami(set_index)
-        if target_occupied_before is None:
-            logger.warning('Abort Chess deployment: board detection unavailable')
+        if target_occupied_before is None or (target_occupied_before and not same_board_unit):
+            logger.warning('Abort Chess deployment: target occupied or not confirmed')
             return False
         target_position = self._set_position(set_index)
         logger.debug(
@@ -803,9 +779,12 @@ class ChessHandOperationsMixin:
             if self.close_shikigami_specifics_if_open():
                 star_confirmations = 0
                 return False
-            if self._lineup_hand_card_match_count(name) < hand_count_before:
+            if (self._lineup_hand_card_match_count(name) < hand_count_before
+                    and self._board_set_has_shikigami(set_index)):
                 success_reason = 'hand_count_decreased'
                 return True
+            if not same_board_unit:
+                return False
             hand_stars = self._lineup_hand_stars(name)
             board_star = self._board_set_star(set_index) if same_board_unit else None
             hand_upgraded = (hand_stars_before is not None and hand_stars is not None
@@ -838,7 +817,7 @@ class ChessHandOperationsMixin:
         )
 
         # 手牌减少或连续两帧确认星级提升，均视为本次上卡成功。
-        if succeeded:
+        if succeeded and target_occupied_after:
             self._confirm_chess_drag(f'CHESS_DEPLOY_{name.upper()}_SET_{set_index}')
             logger.info(
                 f'Chess shikigami deploy confirmed: {name} -> set {set_index}, '
@@ -890,6 +869,8 @@ class ChessHandOperationsMixin:
         hand_stars = self._lineup_hand_stars(name)
         if hand_stars and 3 in hand_stars:
             return True
+        if name not in self._board_lineup_names:
+            return False
         pos = getattr(self, '_board_actual_positions', {}).get(
             name, self.shikigami_deploy_positions.get(name)
         )
@@ -899,8 +880,9 @@ class ChessHandOperationsMixin:
         self,
         excluded_names: set[str] | None = None,
         active_names: set[str] | None = None,
+        capacity: int | None = None,
     ) -> dict | None:
-        """让阵容头像模板直接扫描整个手牌区，返回最左侧命中卡。"""
+        """按阵容羁绊、部署权重和手牌位置选择上阵卡。"""
         excluded_names = excluded_names or set()
         frame_candidates = []
         for frame_index in range(1, self.HAND_DEPLOY_CONFIRM_FRAMES + 1):
@@ -989,7 +971,19 @@ class ChessHandOperationsMixin:
             ),
         ):
             selected_by_name.setdefault(candidate['name'], candidate)
-        strategy_shikigami = self.get_lineup_strategy()['shikigami']
+        strategy = self.get_lineup_strategy()
+        strategy_shikigami = strategy['shikigami']
+        if strategy.get('key') == 'huangchuan' and capacity is not None:
+            priorities = deployment_priorities(
+                set(getattr(self, '_board_lineup_names', set())),
+                selected_by_name, capacity, self._shikigami_attributes,
+            )
+            if not priorities:
+                return None
+            best = max(priorities.values())
+            selected_by_name = {name: card for name, card in selected_by_name.items()
+                                if priorities[name] == best}
+            logger.debug(f'Chess Arakawa deployment priorities: {priorities}')
         selected = min(
             selected_by_name.values(),
             key=lambda item: (
@@ -1036,13 +1030,19 @@ class ChessHandOperationsMixin:
         verified_names: set[str],
     ) -> list[tuple[int, tuple[int, int]]]:
         """优先返回阵容专属御魂目标，否则按原类型规则选位。"""
-        strategy_shikigami = self.get_lineup_strategy()['shikigami']
+        strategy = self.get_lineup_strategy()
+        strategy_shikigami = strategy['shikigami']
         goldfish_positions = self._goldfish_equip_positions()
+
         def can_equip(name: str) -> bool:
             _, soul_1, soul_2 = self._shikigami_attributes(name)
             occupied = (soul_1, soul_2)
             reserved_emblems = sum(emblem not in occupied for emblem in
                                    strategy_shikigami[name].get('preferred_emblems', ()))
+            # 内置荒川的薰、久次良各留一格给纹章。先穿纹章时，另一格仍可穿御魂。
+            if (strategy.get('key') == 'huangchuan' and name in ('kaoru', 'kujira')
+                    and not any(grigri_bond_name(item) for item in occupied)):
+                reserved_emblems = max(1, reserved_emblems)
             return (
                 soul_name not in occupied
                 and sum(item is None for item in occupied) > reserved_emblems
@@ -1054,11 +1054,12 @@ class ChessHandOperationsMixin:
             if soul_name in config.get('preferred_souls', ())
         }
         active_preferred_names = preferred_names & verified_names
+        actual = getattr(self, '_board_actual_positions', {})
         preferred_positions = sorted(
-            int(strategy_shikigami[name]['position'])
+            int(actual.get(name, strategy_shikigami[name]['position']))
             for name in active_preferred_names
             if can_equip(name)
-            and int(strategy_shikigami[name]['position']) not in goldfish_positions
+            and int(actual.get(name, strategy_shikigami[name]['position'])) not in goldfish_positions
         )
         if preferred_positions:
             return [
@@ -1075,7 +1076,7 @@ class ChessHandOperationsMixin:
             return []
 
         active_positions = sorted(
-            self.shikigami_deploy_positions[name]
+            actual.get(name, self.shikigami_deploy_positions[name])
             for name in verified_names
             if name in self.shikigami_deploy_positions
             # 声明过专属御魂的式神是硬约束目标，只能接受其列表中的
@@ -1583,7 +1584,8 @@ class ChessHandOperationsMixin:
             'prefer_undeployed_lineup',
             True,
         )
-        if prefer_undeployed:
+        # 荒川按已登记身份计算羁绊，预设格被占用不能证明对应式神在场。
+        if prefer_undeployed and self.get_lineup_strategy().get('key') != 'huangchuan':
             board_slots = self._board_frame_scan(round_no=round_no)
             if board_slots:
                 for name, set_index in self.shikigami_deploy_positions.items():
@@ -1627,6 +1629,7 @@ class ChessHandOperationsMixin:
                     }
                 ),
                 active_names=active_names,
+                capacity=capacity['capacity'],
             )
             if candidate is None:
                 logger.info(
@@ -1643,18 +1646,20 @@ class ChessHandOperationsMixin:
                 f'position={candidate["position"]}'
             )
             set_index = self.shikigami_deploy_positions[candidate['name']]
+            if (set_index in self._player_deployed_positions
+                    or set_index in self._goldfish_equip_positions()):
+                failed_attempts[candidate['name']] = 2
+                logger.info(f'Chess skip protected deployment target: {set_index}')
+                continue
             # 前期过渡：棋盘实际未满时，保留系统自动上阵的式神凑羁绊；
             # 棋盘实际已满时必须回收系统卡，让场下的预设卡能上场。
             # 注意 capacity['full'] 只统计预设阵容卡（不含系统卡），
             # 棋盘被系统卡占满时它仍是 False，不能用来判断真实满员。
             board_count = self._read_board_position_count()
-            if board_count is not None:
-                # 缓存给战阶段清牌复用：棋盘识别只在备阶段可用。
-                self.chess_state.board_position_snapshot = board_count
-            board_full = (
-                board_count is not None
-                and board_count['current'] >= capacity['capacity']
-            )
+            if board_count is None:
+                break
+            self.chess_state.board_position_snapshot = board_count
+            board_full = board_count['current'] >= capacity['capacity']
             need_recall = True
             config = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
             keep_transition = getattr(config, 'keep_transition_shikigami', True)
@@ -1679,6 +1684,12 @@ class ChessHandOperationsMixin:
                         f'{board_count["current"] if board_count else "?"}/'
                         f'{capacity["capacity"]}'
                     )
+            if need_recall and self._hand_capacity_count() >= 10:
+                self._relieve_hand_pressure()
+                if not self._is_preparation_mode() or self._hand_capacity_count() >= 10:
+                    break
+                # 清牌后原坐标无效，重新选择。
+                continue
             recalled_set = (
                 self._recall_one_system_board_card(preferred_set_index=set_index)
                 if need_recall else None
@@ -1691,13 +1702,24 @@ class ChessHandOperationsMixin:
                 # candidate.position 已失效，必须基于新截图重新定位同名卡。
                 self.screenshot()
                 candidate_name = candidate['name']
+                # 回收后可能发现系统棋子本身属于预设。重新比较所有空格
+                # 对应的候选，避免为了上薰把可凑羁绊的座敷留在手里。
+                allowed = {candidate_name}
+                if self.get_lineup_strategy().get('key') == 'huangchuan':
+                    after = self._read_board_position_count()
+                    if after is None:
+                        break
+                    allowed = {
+                        name for name, pos in self.shikigami_deploy_positions.items()
+                        if name not in deployed_names and pos not in after['occupied_positions']
+                        and pos not in self._goldfish_equip_positions()
+                        and pos not in self._player_deployed_positions
+                    }
                 candidate = self._find_best_shikigami_hand_card(
-                    excluded_names=(
-                        set(self.shikigami_deploy_positions)
-                        - {candidate_name}
-                    ),
+                    excluded_names=set(self.shikigami_deploy_positions) - allowed,
+                    capacity=capacity['capacity'],
                 )
-                if candidate is None or candidate['name'] != candidate_name:
+                if candidate is None:
                     logger.warning(
                         'Stop current Chess deployment after system recall: '
                         f'{self._shikigami_display_name(candidate_name)} '
@@ -1707,7 +1729,7 @@ class ChessHandOperationsMixin:
                         failed_attempts.get(candidate_name, 0) + 1
                     )
                     continue
-                set_index = self.shikigami_deploy_positions[candidate_name]
+                set_index = self.shikigami_deploy_positions[candidate['name']]
                 logger.info(
                     f'Recall Chess system card at set {recalled_set}, then '
                     f'deploy {self._shikigami_display_name(candidate["name"])} '
@@ -1736,6 +1758,9 @@ class ChessHandOperationsMixin:
                     )
                 break
 
+            if not self._board_set_is_empty(set_index):
+                failed_attempts[candidate['name']] = 2
+                continue
             if not self.deploy_shikigami_hand_card(
                 candidate['name'],
                 candidate['position'],
@@ -1752,6 +1777,7 @@ class ChessHandOperationsMixin:
 
             deployed.append(candidate['name'])
             deployed_names.add(candidate['name'])
+            self.chess_state.board_missing_once.discard(candidate['name'])
             active_names.add(candidate['name'])
             self._board_lineup_names = deployed_names
             self._record_actual_lineup_position(
@@ -1963,6 +1989,9 @@ class ChessHandOperationsMixin:
         for cleanup_pass in range(1, self.HAND_CLEANUP_SAFETY_LIMIT + 1):
             self.close_shikigami_specifics_if_open()
             mode = self._read_chess_mode()
+            if emergency and mode == '备' and (
+                    self._hand_capacity_count() <= 8 or not self._board_action_allowed()):
+                break
             if not self._sale_action_allowed(round_no, allowed_modes):
                 status = 'interrupted'
                 logger.debug(
@@ -2030,7 +2059,7 @@ class ChessHandOperationsMixin:
                     continue
                 result = self.classify_hand_card(card_roi)
                 keep = (
-                    result['type'] in ('soul', 'discovery', 'duplicator')
+                    result['type'] in ('soul', 'discovery', 'duplicator', 'unknown')
                     or (result['type'] == 'emblem' and self._keep_lineup_emblem(result['name']))
                     or (
                         result['type'] == 'shikigami'
@@ -2121,7 +2150,7 @@ class ChessHandOperationsMixin:
         self.screenshot()
         equipped = []
         soul_cards = self._soul_hand_cards()
-        if soul_cards:
+        if soul_cards or (mode == '备' and self._frame_card_scan('emblem')):
             verified_board_names = {
                 name
                 for name in getattr(self, '_board_lineup_names', set())
@@ -2153,9 +2182,10 @@ class ChessHandOperationsMixin:
             return None
         verified = set(getattr(self, '_board_lineup_names', set())) & set(self.shikigami_deploy_positions)
         cards = self._soul_hand_cards()
-        if any(self._soul_targets(card['name'], card['category'], verified) for card in cards):
-            return None
         for card in cards:
+            if (self._is_lineup_preferred_soul(card['name'])
+                    or self._soul_targets(card['name'], card['category'], verified)):
+                continue
             identity = dict(card, type='soul')
             if self._sale_target_blocked(identity):
                 continue
@@ -2171,7 +2201,7 @@ class ChessHandOperationsMixin:
         self,
         sell_lineup: bool = False,
     ) -> dict | None:
-        """购买受阻时清理；未腾出位置则直接出售一张阵容卡。"""
+        """购买受阻时仅清理非阵容卡、闲置普通御魂和确认多余的副本。"""
         if not economy_action_allowed(self):
             return None
         if sell_lineup:
@@ -2290,7 +2320,8 @@ class ChessHandOperationsMixin:
             if bond in SHIKIGAMI_BONDS_BY_ROMAJI.get(name, ()):
                 continue
             # 金鱼是召唤物，不能穿纹章；配置站位落在金鱼格时跳过。
-            if int(config['position']) in goldfish_positions:
+            position = int(getattr(self, '_board_actual_positions', {}).get(name, config['position']))
+            if position in goldfish_positions:
                 continue
             preferred_souls = config.get('preferred_souls', ())
             preferred_emblems = config.get('preferred_emblems', ())
@@ -2300,7 +2331,7 @@ class ChessHandOperationsMixin:
             _, soul_1, soul_2 = self._shikigami_attributes(name)
             if emblem_name in (soul_1, soul_2) or (soul_1 is not None and soul_2 is not None):
                 continue
-            targets.append((name, int(config['position'])))
+            targets.append((name, position))
         return sorted(targets, key=lambda item: item[1])
 
     def _keep_lineup_emblem(self, emblem_name: str) -> bool:
@@ -2485,7 +2516,8 @@ class ChessHandOperationsMixin:
         )
         self.screenshot()
         for set_index in positions:
-            if set_index in player_positions:
+            if (set_index in player_positions or set_index in lineup_positions
+                    or set_index in goldfish_positions):
                 continue
             if not self._board_set_has_shikigami(set_index):
                 continue

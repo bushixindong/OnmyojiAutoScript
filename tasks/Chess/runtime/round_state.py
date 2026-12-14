@@ -491,7 +491,13 @@ class ChessRoundStateMixin:
             if set_index is None:
                 continue
             if slots[int(set_index) - 1]['occupied']:
+                self.chess_state.board_missing_once.discard(name)
                 continue
+            if name not in self.chess_state.board_missing_once:
+                self.chess_state.board_missing_once.add(name)
+                logger.info(f'Chess missing once, retain protection: {name} at {set_index}')
+                continue
+            self.chess_state.board_missing_once.discard(name)
             deployed_names.discard(name)
             actual_positions.pop(name, None)
             player_positions.discard(int(set_index))
@@ -518,7 +524,7 @@ class ChessRoundStateMixin:
         occupied_positions = [
             set_index
             for set_index, slot in enumerate(slots, 1)
-            if slot['occupied']
+            if slot['occupied'] and set_index != self._arakawa_goldfish_current_position
         ]
         count = len(occupied_positions)
         raw = ','.join(str(index) for index in occupied_positions)
