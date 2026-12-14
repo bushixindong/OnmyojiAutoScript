@@ -339,7 +339,7 @@ class ChessStateLoopMixin:
                             continue
                     if not self._prepare_before_shop():
                         continue
-                    if self.purchase_lineup_cards_once() is not None:
+                    if self._purchase_for_preparation():
                         self._run_preparation_economy_until_time_limit()
                     if not self._is_preparation_mode():
                         time.sleep(self.SLOW_POLL_INTERVAL)

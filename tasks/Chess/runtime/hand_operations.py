@@ -431,6 +431,8 @@ class ChessHandOperationsMixin:
                              name, self.shikigami_deploy_positions.get(name)) == target_position]
         for name in swapped_names:
             self._record_actual_lineup_position(name, source_position)
+        self.chess_state.inspected_positions.pop(source_position, None)
+        self.chess_state.inspected_positions.pop(target_position, None)
         self._record_arakawa_goldfish_position(target_position)
         self._goldfish_relocation_pending = False
         protected_positions = set(protected_before)
@@ -552,6 +554,12 @@ class ChessHandOperationsMixin:
             name, self.shikigami_deploy_positions.get(name))
             for name in getattr(self, '_board_lineup_names', set()))
         for position in self._goldfish_scan_positions():
+            remaining = self._read_remaining_time()
+            if remaining is None or remaining < 5:
+                return False
+            if (self.chess_state.placement_round == self._read_round_number()
+                    and position in self.chess_state.inspected_positions):
+                continue
             if position in self.chess_state.goldfish_non_positions:
                 continue
             if position in protected:
@@ -881,6 +889,7 @@ class ChessHandOperationsMixin:
         excluded_names: set[str] | None = None,
         active_names: set[str] | None = None,
         capacity: int | None = None,
+        occupied: set[int] | None = None,
     ) -> dict | None:
         """按阵容羁绊、部署权重和手牌位置选择上阵卡。"""
         excluded_names = excluded_names or set()
@@ -992,6 +1001,7 @@ class ChessHandOperationsMixin:
                         'deploy_weight', 1
                     )
                 ),
+                bool(occupied and strategy_shikigami[item['name']]['position'] in occupied),
                 item['position'][0],
             ),
         )
@@ -1531,7 +1541,7 @@ class ChessHandOperationsMixin:
         logger.debug(f'Chess soul equipment complete, equipped={equipped}')
         return equipped
 
-    def deploy_shikigami_from_hand(self) -> list[str]:
+    def deploy_shikigami_from_hand(self, *, final_pass=True) -> list[str]:
         """关闭商店后上阵手牌式神，并以当前阶数限制场上人数。"""
         # 场上人数 OCR 只有在商店完全收起后才可见。把约束放在上卡
         # 方法内部，避免其他调用入口绕过外层准备流程后无效拖卡。
@@ -1553,265 +1563,144 @@ class ChessHandOperationsMixin:
             )
             return []
 
-        # 前四回合保留系统自动上阵的卡填满棋盘，不回收。
-        # 回合数在此处只读一次（循环内截图会干扰详情 OCR），失败回退脚本侧值。
         round_no = self._read_round_number()
         if round_no is None:
-            round_no = getattr(self, '_current_round_no', None)
-        recall_cfg = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
-        no_recall_before = getattr(recall_cfg, 'no_recall_before_round', 4)
-        early_round_no_recall = (
-            no_recall_before > 0 and round_no is not None
-            and round_no < no_recall_before
-        )
-
-        self._detect_pending_arakawa_goldfish()
+            return []
+        state = self.chess_state
+        if state.placement_round != round_no:
+            state.placement_round = round_no
+            state.inspected_positions.clear()
+            state.deferred_deployments.clear()
+        cfg = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+        allow_recall = round_no >= getattr(cfg, 'no_recall_before_round', 4)
+        positions = self.shikigami_deploy_positions
+        blocked = state.deferred_deployments
         deployed = []
-        deployed_names = set(getattr(self, '_board_lineup_names', set()))
-        player_positions = set(
-            getattr(self, '_player_deployed_positions', set())
-        )
-
-        # "已在场"基准取三份信号并集，供未上场优先使用：
-        #   1) 运行时登记的名字；2) 已登记实际站位的名字；
-        #   3) 配置站位当前被占用（棋盘 OCR 兜底，防名单漏登记）。
-        # 部署循环每轮会刷新部署成功的名字，这里先建初始快照。
-        active_names = set(deployed_names) | set(
-            getattr(self, '_board_actual_positions', {})
-        )
-        prefer_undeployed = getattr(
-            getattr(getattr(self.config, 'chess', None), 'chess_config', None),
-            'prefer_undeployed_lineup',
-            True,
-        )
-        # 荒川按已登记身份计算羁绊，预设格被占用不能证明对应式神在场。
-        if prefer_undeployed and self.get_lineup_strategy().get('key') != 'huangchuan':
-            board_slots = self._board_frame_scan(round_no=round_no)
-            if board_slots:
-                for name, set_index in self.shikigami_deploy_positions.items():
-                    pos = int(set_index)
-                    if (1 <= pos <= len(board_slots)
-                            and board_slots[pos - 1]['occupied']):
-                        active_names.add(name)
-
-        # 已确认上阵的阵容式神在本局内保持登记。战斗动画、遮挡或勾玉
-        # 模板单帧漏识别不能证明式神已经离场；若据此清除名称，会同时
-        # 导致重复上阵和专属御魂失去目标。
-        failed_attempts = {}
+        # 金鱼换位可能把已登记式神带离预设格。错位不算已完成。
+        for name, pos in list(self._board_actual_positions.items()):
+            if pos != positions.get(name):
+                self._board_lineup_names.discard(name)
+                self._board_actual_positions.pop(name, None)
+                self._player_deployed_positions.discard(pos)
+                if name in positions and self._board_set_has_shikigami(pos):
+                    if self._occupant_for_placement(pos) == name and not self._restore_misplaced(name, pos):
+                        blocked.add(name)
         for _ in range(self.HAND_DEPLOY_SAFETY_LIMIT):
-            if not self._is_preparation_mode():
-                logger.debug(
-                    'Stop deploying Chess hand cards: '
-                    'mode is no longer preparation'
-                )
+            if not self._placement_time() or self._is_shop_open():
                 break
-            if not self._ensure_shop_closed():
-                logger.warning(
-                    'Stop deploying Chess hand cards: shop reopened or '
-                    'could not be confirmed closed before capacity check'
-                )
-                break
-
             capacity = self._read_lineup_capacity_status()
-            if capacity is None:
-                logger.warning(
-                    'Stop deploying Chess hand cards: lineup capacity '
-                    'could not be confirmed'
-                )
+            board = self._read_board_position_count()
+            if not capacity or board is None:
                 break
-            candidate = self._find_best_shikigami_hand_card(
-                excluded_names=(
-                    deployed_names
-                    | {
-                        name
-                        for name, attempts in failed_attempts.items()
-                        if attempts >= 2
-                    }
-                ),
-                active_names=active_names,
-                capacity=capacity['capacity'],
-            )
-            if candidate is None:
-                logger.info(
-                    'Stop deploying Chess hand cards: no deployable lineup '
-                    'hand card candidate'
-                )
-                break
-
-            logger.info(
-                f'Chess deploy candidate: '
-                f'{self._shikigami_display_name(candidate["name"])}, '
-                f'weight={candidate.get("deploy_weight", 1)}, '
-                f'score={candidate["score"]:.3f}, '
-                f'position={candidate["position"]}'
-            )
-            set_index = self.shikigami_deploy_positions[candidate['name']]
-            if (set_index in self._player_deployed_positions
-                    or set_index in self._goldfish_equip_positions()):
-                failed_attempts[candidate['name']] = 2
-                logger.info(f'Chess skip protected deployment target: {set_index}')
-                continue
-            # 前期过渡：棋盘实际未满时，保留系统自动上阵的式神凑羁绊；
-            # 棋盘实际已满时必须回收系统卡，让场下的预设卡能上场。
-            # 注意 capacity['full'] 只统计预设阵容卡（不含系统卡），
-            # 棋盘被系统卡占满时它仍是 False，不能用来判断真实满员。
-            board_count = self._read_board_position_count()
-            if board_count is None:
-                break
-            self.chess_state.board_position_snapshot = board_count
-            board_full = board_count['current'] >= capacity['capacity']
-            need_recall = True
-            config = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
-            keep_transition = getattr(config, 'keep_transition_shikigami', True)
-            if early_round_no_recall:
-                # 前四回合：系统卡留在场上填满格子，不回收。
-                # 即使棋盘已满也不腾位——这正是"用过渡卡撑前期"的意图；
-                # 第4回合后门控自动失效，恢复正常回收。
-                need_recall = False
-                logger.debug(
-                    'Keep Chess system-deployed cards before round 4: '
-                    f'round={round_no}, board='
-                    f'{board_count["current"] if board_count else "?"}/'
-                    f'{capacity["capacity"]}, target_set={set_index}'
-                )
-            elif keep_transition and not board_full:
-                occupied = self._board_set_has_shikigami(set_index)
-                need_recall = occupied is not False
-                if not need_recall:
-                    logger.debug(
-                        'Keep Chess system-deployed card for transition: '
-                        f'target set {set_index} is free, board '
-                        f'{board_count["current"] if board_count else "?"}/'
-                        f'{capacity["capacity"]}'
-                    )
-            if need_recall and self._hand_capacity_count() >= 10:
-                self._relieve_hand_pressure()
-                if not self._is_preparation_mode() or self._hand_capacity_count() >= 10:
-                    break
-                # 清牌后原坐标无效，重新选择。
-                continue
-            recalled_set = (
-                self._recall_one_system_board_card(preferred_set_index=set_index)
-                if need_recall else None
-            )
-            if not self._is_preparation_mode():
-                logger.info('Stop Chess deployment: preparation ended during system-card recall')
-                break
-            if recalled_set is not None:
-                # 下阵卡进入手牌后会让整排手牌重新布局。下阵前保存的
-                # candidate.position 已失效，必须基于新截图重新定位同名卡。
-                self.screenshot()
-                candidate_name = candidate['name']
-                # 回收后可能发现系统棋子本身属于预设。重新比较所有空格
-                # 对应的候选，避免为了上薰把可凑羁绊的座敷留在手里。
-                allowed = {candidate_name}
-                if self.get_lineup_strategy().get('key') == 'huangchuan':
-                    after = self._read_board_position_count()
-                    if after is None:
-                        break
-                    allowed = {
-                        name for name, pos in self.shikigami_deploy_positions.items()
-                        if name not in deployed_names and pos not in after['occupied_positions']
-                        and pos not in self._goldfish_equip_positions()
-                        and pos not in self._player_deployed_positions
-                    }
-                candidate = self._find_best_shikigami_hand_card(
-                    excluded_names=set(self.shikigami_deploy_positions) - allowed,
-                    capacity=capacity['capacity'],
-                )
-                if candidate is None:
-                    logger.warning(
-                        'Stop current Chess deployment after system recall: '
-                        f'{self._shikigami_display_name(candidate_name)} '
-                        'could not be relocated in the reflowed hand'
-                    )
-                    failed_attempts[candidate_name] = (
-                        failed_attempts.get(candidate_name, 0) + 1
-                    )
+            state.board_position_snapshot = board
+            limit = capacity['capacity']
+            if board['current'] > limit:
+                # 新召唤的金鱼可能也有占位标志。人数矛盾时先核实，不能多撤一人。
+                if (self._arakawa_goldfish_current_position is None
+                        and self._placement_time(5) and self._detect_pending_arakawa_goldfish()):
                     continue
-                set_index = self.shikigami_deploy_positions[candidate['name']]
-                logger.info(
-                    f'Recall Chess system card at set {recalled_set}, then '
-                    f'deploy {self._shikigami_display_name(candidate["name"])} '
-                    f'to set {set_index}, refreshed_position='
-                    f'{candidate["position"]}'
-                )
-            elif board_full:
-                if early_round_no_recall:
-                    # 棋盘满时上阵循环会提前 break，部署后的金鱼检测机会
-                    # 随之丢失。这里补一次：金鱼检测只做详情识别 + 棋盘内
-                    # 换位，不把系统卡拖回手牌，与"前四回合不回收"不冲突。
-                    self._detect_pending_arakawa_goldfish()
-                    logger.info(
-                        'Stop deploying Chess hand cards: early round keeps '
-                        f'system cards (round={round_no}), board full '
-                        f'{board_count["current"] if board_count else "?"}/'
-                        f'{capacity["capacity"]}'
-                    )
-                else:
-                    logger.warning(
-                        'Stop deploying Chess hand cards: board is full '
-                        f'({board_count["current"] if board_count else "?"}/'
-                        f'{capacity["capacity"]}) and no removable '
-                        'system-deployed card was found at '
-                        f'{self.BOARD_RECALL_POSITIONS}'
-                    )
                 break
-
-            if not self._board_set_is_empty(set_index):
-                failed_attempts[candidate['name']] = 2
+            full = board['current'] == limit
+            occupied = set(board['occupied_positions'])
+            excluded = self._board_lineup_names | blocked
+            # 时间紧张时先用空格，不让一个来不及核验的格子阻塞其他手牌。
+            if not self._placement_time(5):
+                if full:
+                    break
+                excluded = excluded | {n for n, pos in positions.items() if pos in occupied}
+            elif not full and self._hand_capacity_count() >= 10:
+                # 爆手时免费补空位优先于卖卡。补一人就能腾出下阵所需的空间。
+                free = {n for n, pos in positions.items() if pos not in occupied and n not in excluded}
+                if any(card['name'] in free and card['score'] >= self.HAND_DEPLOY_TEMPLATE_THRESHOLD
+                       for card in self._frame_card_scan('card')):
+                    excluded = set(positions) - free
+            candidate = self._find_best_shikigami_hand_card(
+                excluded_names=excluded, active_names=self._board_lineup_names,
+                capacity=limit, occupied=None if full else occupied)
+            if not candidate:
+                break
+            name = candidate['name']
+            target = positions[name]
+            logger.info(f'Chess deploy candidate: {name} -> {target}, board={board["current"]}/{limit}')
+            if target == self._arakawa_goldfish_current_position:
+                if self._placement_time(5) and self._move_arakawa_goldfish(target):
+                    continue
+                blocked.add(name)
                 continue
-            if not self.deploy_shikigami_hand_card(
-                candidate['name'],
-                candidate['position'],
-            ):
-                failed_attempts[candidate['name']] = (
-                    failed_attempts.get(candidate['name'], 0) + 1
-                )
-                logger.warning(
-                    f'Retry Chess shikigami deployment later: '
-                    f'{candidate["name"]}, '
-                    f'attempt={failed_attempts[candidate["name"]]}/2'
-                )
+            displaced = next((pos for pos, unit in state.inspected_positions.items()
+                              if unit == name and pos != target and pos in occupied), None)
+            if displaced is not None:
+                if not self._restore_misplaced(name, displaced):
+                    blocked.add(name)
                 continue
+            if target in occupied:
+                occupant = self._occupant_for_placement(target)
+                if occupant == name:
+                    continue
+                if not occupant:
+                    if target == self._arakawa_goldfish_current_position and self._placement_time(5):
+                        if self._move_arakawa_goldfish(target):
+                            continue
+                    blocked.add(name)
+                    continue
+                if occupant in positions:
+                    if not self._restore_misplaced(occupant, target):
+                        blocked.add(name)
+                    continue
 
-            deployed.append(candidate['name'])
-            deployed_names.add(candidate['name'])
-            self.chess_state.board_missing_once.discard(candidate['name'])
-            active_names.add(candidate['name'])
-            self._board_lineup_names = deployed_names
-            self._record_actual_lineup_position(
-                candidate['name'],
-                set_index,
-            )
-            if candidate['name'] not in getattr(
-                self,
-                '_board_shikigami_attributes',
-                {},
-            ):
-                self._set_shikigami_attributes(
-                    candidate['name'],
-                    (None, None, None),
-                )
-            player_positions = set(
-                getattr(self, '_player_deployed_positions', set())
-            )
-            player_positions.add(set_index)
-            self._player_deployed_positions = player_positions
-            logger.debug(
-                'Mark Chess player-deployed position: '
-                f'set={set_index}, name={candidate["name"]}'
-            )
+            if full or target in occupied:
+                if not allow_recall or not self._placement_time(5):
+                    if full:
+                        break
+                    blocked.add(name)
+                    continue
+                if self._hand_capacity_count() >= 10:
+                    if not self._make_recall_space():
+                        break
+                    continue
+                before = set(self._board_lineup_names)
+                fish_before = self._arakawa_goldfish_current_position
+                recalled = self._recall_one_system_board_card(preferred_set_index=target)
+                if recalled is None:
+                    if (before != self._board_lineup_names
+                            or fish_before != self._arakawa_goldfish_current_position):
+                        continue
+                    blocked.add(name)
+                    continue
+                # 下阵后手牌会重排。只从已腾空的格子选卡，禁止连续撤下多个棋子。
+                self.screenshot()
+                if not self._placement_time():
+                    break
+                after = self._read_board_position_count()
+                if after is None or after['current'] >= limit:
+                    break
+                unavailable = set(after['occupied_positions']) | self._goldfish_equip_positions()
+                excluded = self._board_lineup_names | blocked | {
+                    n for n, pos in positions.items() if pos in unavailable}
+                candidate = self._find_best_shikigami_hand_card(
+                    excluded_names=excluded, capacity=limit)
+                if not candidate:
+                    logger.warning('Chess hand changed after recall, no confirmed free target')
+                    break
+                name = candidate['name']
+                target = positions[name]
+
+            if not self._placement_time():
+                break
+            if not self._board_set_is_empty(target):
+                blocked.add(name)
+                continue
+            if not self.deploy_shikigami_hand_card(name, candidate['position']):
+                # 拖动未确认时不沿用原手牌坐标，也不继续回收其他格。
+                blocked.add(name)
+                break
+            self._confirm_lineup_position(name, target)
+            deployed.append(name)
+            if name == self.HAKUZOSU_NAME:
+                self.equip_hakuzosu_protect_after_deploy(self._board_lineup_names)
+        # 先补阵容，再处理特殊召唤物，避免每次上牌都重复扫描。
+        if final_pass and self._placement_time(5):
             self._detect_pending_arakawa_goldfish()
-            if candidate['name'] == self.HAKUZOSU_NAME:
-                self.equip_hakuzosu_protect_after_deploy(deployed_names)
-        else:
-            logger.warning(
-                'Stop deploying Chess hand cards at safety limit '
-                f'{self.HAND_DEPLOY_SAFETY_LIMIT}'
-            )
-
-        logger.debug(f'Chess hand deployment complete, deployed={deployed}')
         return deployed
 
     @same_frame
@@ -2466,160 +2355,55 @@ class ChessHandOperationsMixin:
             )
             return None
 
-        player_positions = set(
-            getattr(self, '_player_deployed_positions', set())
-        )
-        # 优先回收传统系统位（12/6/11/5），再补充其它被占用但非脚本
-        # 登记的位置。系统赠送的卡未必只落在那四个格，若只扫固定候选
-        # 位，棋盘满时会出现「场上有非预设卡、场下有预设卡却上不去」。
-        positions = list(self.BOARD_RECALL_POSITIONS)
-        goldfish_positions = self._goldfish_equip_positions()
-        # 已确认上阵的阵容式神所在格不能回收。
-        lineup_positions = {
-            int(pos)
-            for name, pos in getattr(self, '_board_actual_positions', {}).items()
-            if name in getattr(self, '_board_lineup_names', set())
-        } | {
-            self.shikigami_deploy_positions[name]
-            for name in getattr(self, '_board_lineup_names', set())
-            if name in self.shikigami_deploy_positions
-        }
-        snapshot = getattr(self.chess_state, 'board_position_snapshot', None)
-        if snapshot and snapshot.get('occupied_positions'):
-            for set_index in snapshot['occupied_positions']:
-                if set_index in positions:
-                    continue
-                if set_index in player_positions:
-                    # 脚本亲自部署的式神不能当系统卡回收。
-                    continue
-                if set_index in lineup_positions:
-                    # 已上阵的预设式神不能回收。
-                    continue
-                if set_index in goldfish_positions:
-                    # 金鱼召唤物不能回收（由专门的换位逻辑处理）。
-                    continue
-                positions.append(int(set_index))
-            logger.debug(
-                'Chess system-card recall positions expanded: '
-                f'{positions} (snapshot={snapshot.get("occupied_positions")})'
-            )
-        if preferred_set_index in positions:
-            positions.remove(preferred_set_index)
-            positions.insert(0, preferred_set_index)
-
-        hand_target = self._rule_center(
-            RuleClick(
-                roi_front=self.HAND_AREA,
-                roi_back=self.HAND_AREA,
-                name='chess_hand_area',
-            )
-        )
-        self.screenshot()
-        for set_index in positions:
-            if (set_index in player_positions or set_index in lineup_positions
-                    or set_index in goldfish_positions):
+        state = self.chess_state
+        snapshot = self._read_board_position_count()
+        if not snapshot:
+            return None
+        occupied = snapshot['occupied_positions']
+        # 指定格被非预设卡占用时，只回收该格，不能白白下掉别的棋子。
+        if preferred_set_index in occupied:
+            order = [preferred_set_index]
+        else:
+            order = list(dict.fromkeys((*self.BOARD_RECALL_POSITIONS, *occupied)))
+        protected = self._goldfish_equip_positions() | {
+            self.shikigami_deploy_positions[n] for n in self._board_lineup_names
+            if n in self.shikigami_deploy_positions}
+        for pos in order:
+            if pos not in occupied or pos in protected:
                 continue
-            if not self._board_set_has_shikigami(set_index):
+            if not self._placement_time(5):
+                return None
+            occupant = self._occupant_for_placement(pos)
+            if not occupant:
+                if pos == self._arakawa_goldfish_current_position:
+                    return None
                 continue
-
-            source = self._set_position(set_index)
-            goldfish_kept_at_target = False
-            for attempt in range(1, self.ACTION_ICON_MAX_ATTEMPTS + 1):
-                if not self._is_preparation_mode():
-                    logger.info('Stop Chess system-card recall: preparation has ended')
+            if occupant in self.shikigami_deploy_positions:
+                if self.shikigami_deploy_positions[occupant] != pos:
+                    self._restore_misplaced(occupant, pos)
+                # 新确认的预设棋子会改变羁绊和剩余人口，返回上层重新选牌。
+                if occupant in self._board_lineup_names:
                     return None
-                if self._hand_capacity_count() >= 10:
-                    logger.info('Pause Chess system-card recall: hand is full, no room for recalled card')
-                    return None
-                drag_source = (
-                    source
-                    if attempt == 1
-                    else (source[0], source[1] - 14)
-                )
-                if not self._board_action_allowed():
-                    return None
-                self._drag_chess(
-                    p1=drag_source,
-                    p2=hand_target,
-                    retry=attempt > 1,
-                    point_random=(-2, -2, 2, 2),
-                    name=(
-                        f'CHESS_FREE_SYSTEM_SET_{set_index}'
-                        f'_ATTEMPT_{attempt}'
-                    ),
-                )
-                recalled = self._wait_chess_action_state(
-                    lambda: (
-                        not self._is_preparation_mode()
-                        or self._board_set_is_empty(set_index)
-                    )
-                )
-                if not self._is_preparation_mode():
-                    logger.info('Stop Chess system-card recall: preparation ended during drag confirmation')
-                    return None
-                if recalled:
-                    self._confirm_chess_drag(f'CHESS_FREE_SYSTEM_SET_{set_index}_ATTEMPT_{attempt}')
-                    tracked_names = set(
-                        getattr(self, '_board_lineup_names', set())
-                    )
-                    self._board_lineup_names = {
-                        name
-                        for name in tracked_names
-                        if getattr(
-                            self,
-                            '_board_actual_positions',
-                            {},
-                        ).get(
-                            name,
-                            self.shikigami_deploy_positions.get(name),
-                        )
-                        != set_index
-                    }
-                    logger.debug(
-                        f'Chess system card recalled for deployment: '
-                        f'set={set_index}, attempt={attempt}'
-                    )
-                    return set_index
-                if self._handle_goldfish_after_board_action_failure(
-                    set_index,
-                    action='recall_for_deploy',
-                ):
-                    self.screenshot()
-                    source_still_occupied = self._board_set_has_shikigami(
-                        set_index
-                    )
-                    if source_still_occupied is False:
-                        logger.info(
-                            'Chess failed recall source cleared after moving '
-                            f'goldfish: set={set_index}'
-                        )
-                        return set_index
-                    if set_index == self._arakawa_goldfish_target_position():
-                        goldfish_kept_at_target = True
-                        logger.info(
-                            'Keep Chess goldfish at assigned position during '
-                            f'system recall: set={set_index}'
-                        )
-                        break
-                    logger.info(
-                        'Chess failed recall source remains occupied after '
-                        'goldfish swap; continue original recall: '
-                        f'set={set_index}'
-                    )
-                    continue
-                logger.warning(
-                    'Chess system card recall did not clear jade marker: '
-                    f'set={set_index}, '
-                    f'attempt={attempt}/{self.ACTION_ICON_MAX_ATTEMPTS}, '
-                    f'timeout={self.ACTION_ICON_WAIT_TIMEOUT:.0f}s'
-                )
-            else:
-                raise GameStuckError(
-                    'Chess: failed to recall occupied system card at '
-                    f'set {set_index} after 3 attempts'
-                )
-            if goldfish_kept_at_target:
                 continue
+            if (not self._placement_time(5) or self._hand_capacity_count() >= 10
+                    or not self._board_set_has_shikigami(pos) or not self._board_action_allowed()):
+                return None
+            hand = RuleClick(roi_front=self.HAND_AREA, roi_back=self.HAND_AREA, name='chess_hand_area')
+            action = f'CHESS_FREE_SYSTEM_SET_{pos}_ATTEMPT_1'
+            self._drag_chess(p1=self._set_position(pos), p2=self._rule_center(hand),
+                             point_random=(-2, -2, 2, 2), name=action)
+            state.inspected_positions.pop(pos, None)
+            if not self._wait_chess_action_state(
+                    lambda: not self._is_preparation_mode() or self._board_set_is_empty(pos)):
+                state.inspected_positions[pos] = None
+                logger.warning(f'Chess recall not confirmed: {occupant} at {pos}')
+                return None
+            if not self._placement_time():
+                return None
+            self._confirm_chess_drag(action)
+            self._player_deployed_positions.discard(pos)
+            logger.info(f'Chess recalled non-lineup {occupant} at {pos} for target {preferred_set_index}')
+            return pos
         return None
 
     def recall_all_board_cards(self) -> bool:

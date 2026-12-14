@@ -742,6 +742,15 @@ class ChessEconomyMixin:
         """
         return self.buy_lineup_shikigami_from_shop()
 
+    def _purchase_for_preparation(self):
+        """新买到缺员时先上阵，再判断是否还有时间升级或刷新。"""
+        purchased = self.purchase_lineup_cards_once()
+        if purchased is None or not self._is_preparation_mode():
+            return False
+        if set(purchased) - self._board_lineup_names:
+            self.deploy_shikigami_from_hand(final_pass=False)
+        return self._is_preparation_mode()
+
     def _reset_economy_state(self) -> None:
         """重置单局可暂停的回目结束任务和商店状态。"""
         self._economy_pending = False
@@ -1200,7 +1209,8 @@ class ChessEconomyMixin:
                 if result == 'no_progress':
                     return 'blocked'
                 self._advance_economy_operation_counter(level)
-                if self.purchase_lineup_cards_once() is None:
+                purchased = self.purchase_lineup_cards_once()
+                if purchased is None:
                     return 'blocked'
             else:
                 # 只有刷新动作要求商店打开；购买经验不改变商店状态。
@@ -1227,6 +1237,10 @@ class ChessEconomyMixin:
                         'confirmed'
                     )
                     return 'blocked'
+            if (not battle_mode and len(self._board_lineup_names) < level
+                    and set(purchased) - self._board_lineup_names):
+                self._finish_economy_cycle('deploy newly purchased lineup members')
+                return 'complete'
             self._economy_step_state = 'ready'
 
             logger.debug(

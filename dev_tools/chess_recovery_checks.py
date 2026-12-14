@@ -52,6 +52,8 @@ class RecoveryChecks(unittest.TestCase):
         self.assertEqual(souls[0]['name'], 'wangliangzhixia')
         b.chess_state.board_position_snapshot = b._read_board_position_count()
         self.assertEqual(b.chess_state.board_position_snapshot['current'], 8)
+        b.chess_state.placement_round = 22
+        b._inspect_board_name = Mock(return_value='ashura')
         b.BOARD_RECALL_POSITIONS = (1, 7, 12)
         b.HAND_AREA = (0, 0, 10, 10)
         b.ACTION_ICON_MAX_ATTEMPTS = 1
@@ -135,16 +137,6 @@ class RecoveryChecks(unittest.TestCase):
         b.cleanup_non_lineup_hand_cards.assert_not_called()
         b._sell_hand_card_confirmed.assert_not_called()
 
-    def test_audit_skips_occupied_target(self):
-        b = self.b
-        b._inspect_board_name = lambda pos: 'kaoru' if pos == 3 else None
-        b.slots[1]['occupied'] = True
-        b.chess_state.board_audit_cursor = 2
-        b._drag_chess = Mock()
-        b._audit_board_positions()
-        b._drag_chess.assert_not_called()
-        self.assertEqual(b._board_actual_positions['kaoru'], 3)
-
     def test_no_refresh_when_congested(self):
         b = self.b
         b._economy_pending = True
@@ -158,15 +150,221 @@ class RecoveryChecks(unittest.TestCase):
         self.assertEqual(b._run_economy_atomic_batch(), 'complete')
         b._click_shop_refresh_and_confirm_slots.assert_not_called()
 
-    def test_restore_only_confirmed_unit(self):
-        b = self.b
-        b._inspect_board_name = lambda pos: 'kaoru' if pos == 3 else None
-        b._drag_chess = Mock()
-        b._confirm_chess_drag = Mock()
-        b._wait_chess_action_state = lambda fn: True
+
+
+class PlacementChecks(unittest.TestCase):
+    def setUp(self):
+        b = self.b = Board()
+        b.config = None
+        b.HAND_DEPLOY_CONFIRM_FRAMES = 1
+        b.HAND_DEPLOY_TEMPLATE_THRESHOLD = .75
+        b.HAND_DEPLOY_SAFETY_LIMIT = 20
+        b.HAKUZOSU_NAME = 'yume_san_byakuzou'
+        b.BOARD_RECALL_POSITIONS = (12, 6, 11, 5)
+        b.HAND_AREA = (0, 0, 10, 10)
+        b._is_shop_open = lambda: False
+        b._ensure_shop_closed = lambda: True
+        b._read_level = lambda: 6
+        b._hand_capacity_count = lambda: len(b.cards)
+        b._detect_pending_arakawa_goldfish = Mock()
+        b._arakawa_goldfish_current_position = None
+        b._goldfish_equip_positions = lambda: set()
+        b._board_lineup_names.clear()
+        b._board_actual_positions.clear()
+        b._player_deployed_positions.clear()
+        b.shikigami_deploy_positions.update(
+            umibouzu=3, shouzu=4, kujira=8, kingyohime=10, arakawa_no_nushi=11)
+        b.get_lineup_strategy = lambda: dict(key='huangchuan', shikigami={
+            name: dict(position=pos) for name, pos in b.shikigami_deploy_positions.items()})
+        self.grid = {}
+        b._board_frame_scan = lambda: [dict(occupied=i in self.grid, star=1) for i in range(1, 13)]
+        b._inspect_board_name = Mock(side_effect=self.grid.get)
         b._set_position = lambda pos: (pos, 0)
-        b._audit_board_positions()
-        b._audit_board_positions()
-        b._drag_chess.assert_called_once()
-        self.assertEqual(b._board_actual_positions['kaoru'], 2)
-        self.assertEqual(b._player_deployed_positions, {1, 2})
+        b._rule_center = lambda rule: (0, 0)
+        b._confirm_chess_drag = Mock()
+        b._wait_chess_action_state = lambda fn: fn()
+        self.recalled = []
+        def drag(p1, p2, **kwargs):
+            src, dst = p1[0], p2[0]
+            unit = self.grid.pop(src)
+            if not dst:
+                self.recalled.append(unit)
+                self.hand(unit)
+                return
+            if dst in self.grid:
+                self.grid[src] = self.grid[dst]
+            self.grid[dst] = unit
+        b._drag_chess = Mock(side_effect=drag)
+        def deploy(name, point):
+            pos = b.shikigami_deploy_positions[name]
+            self.assertNotIn(pos, self.grid)
+            self.grid[pos] = name
+            b.cards.remove(next(c for c in b.cards if c['name'] == name and c['position'] == point))
+            return True
+        b.deploy_shikigami_hand_card = Mock(side_effect=deploy)
+
+    def hand(self, *names):
+        for n in names:
+            self.b.cards.append(dict(name=n, position=(100 * len(self.b.cards), 0), score=.99, star=1))
+
+    def test_correct_occupant_is_registered_once(self):
+        b = self.b
+        self.grid[1] = 'zashiki_Warashi'
+        self.hand('zashiki_Warashi')
+        b.deploy_shikigami_from_hand()
+        b.deploy_shikigami_from_hand()
+        self.assertEqual(b._board_actual_positions, {'zashiki_Warashi': 1})
+        b._inspect_board_name.assert_called_once_with(1)
+        b.deploy_shikigami_hand_card.assert_not_called()
+
+    def test_full_board_replace_two_units_with_nine_cards(self):
+        b = self.b
+        self.grid.update({2:'kaoru', 4:'shouzu', 8:'kujira', 9:'kappa', 12:'ashura', 6:'hakurou'})
+        for pos in (2, 4, 8, 9):
+            b._confirm_lineup_position(self.grid[pos], pos)
+        self.hand('umibouzu', 'zashiki_Warashi', *['kappa']*7)
+        self.assertEqual(set(b.deploy_shikigami_from_hand()), {'umibouzu', 'zashiki_Warashi'})
+        self.assertEqual(self.recalled, ['ashura', 'hakurou'])
+        self.assertEqual((self.grid[1], self.grid[3]), ('zashiki_Warashi', 'umibouzu'))
+        self.assertEqual(b._inspect_board_name.call_count, 2)
+
+    def test_only_recall_blocking_unit(self):
+        self.grid.update({1:'hakurou', 12:'ashura'})
+        self.hand('zashiki_Warashi')
+        self.b.deploy_shikigami_from_hand()
+        self.assertEqual(self.recalled, ['hakurou'])
+        self.assertEqual(self.grid[1], 'zashiki_Warashi')
+
+    def test_wrong_unit_moves_home(self):
+        self.grid[1] = 'umibouzu'
+        self.hand('zashiki_Warashi')
+        self.b.deploy_shikigami_from_hand()
+        self.assertEqual(self.grid, {1:'zashiki_Warashi', 3:'umibouzu'})
+        self.assertEqual(self.b._board_actual_positions, {'umibouzu':3, 'zashiki_Warashi':1})
+
+    def test_crossed_presets_swap_without_recall(self):
+        self.grid.update({1:'umibouzu', 3:'zashiki_Warashi'})
+        self.hand('zashiki_Warashi')
+        self.b.deploy_shikigami_from_hand()
+        self.assertEqual(self.grid, {1:'zashiki_Warashi', 3:'umibouzu'})
+        self.assertFalse(self.recalled)
+        self.b.deploy_shikigami_hand_card.assert_not_called()
+
+    def test_unknown_occupant_never_displaced(self):
+        b = self.b
+        self.grid[1] = None
+        self.hand('zashiki_Warashi', 'umibouzu')
+        b.deploy_shikigami_from_hand()
+        b.deploy_shikigami_from_hand()
+        b._inspect_board_name.assert_called_once_with(1)
+        self.assertEqual(self.grid, {1:None, 3:'umibouzu'})
+        self.assertNotIn('zashiki_Warashi', b._board_lineup_names)
+
+    def test_short_time_only_uses_empty_target(self):
+        b = self.b
+        self.grid[1] = 'ashura'
+        self.hand('zashiki_Warashi', 'umibouzu')
+        b._read_remaining_time = lambda: 4
+        b.deploy_shikigami_from_hand()
+        b._inspect_board_name.assert_not_called()
+        self.assertEqual(self.grid, {1:'ashura', 3:'umibouzu'})
+
+    def test_early_round_and_final_seconds(self):
+        b = self.b
+        self.grid[1] = 'ashura'
+        self.hand('zashiki_Warashi')
+        b._read_round_number = lambda: 3
+        b.deploy_shikigami_from_hand()
+        self.assertFalse(self.recalled)
+        b._read_round_number = lambda: 4
+        b._read_remaining_time = lambda: 2
+        b.deploy_shikigami_from_hand()
+        b._drag_chess.assert_not_called()
+
+    def test_new_purchase_is_deployed_before_refresh(self):
+        self.hand('umibouzu')
+        self.b.purchase_lineup_cards_once = lambda: ['umibouzu']
+        self.assertTrue(self.b._purchase_for_preparation())
+        self.assertEqual(self.grid, {3:'umibouzu'})
+        self.b._inspect_board_name.assert_not_called()
+
+    def test_full_hand_direct_deploy_before_cleanup(self):
+        b = self.b
+        self.hand('umibouzu', *['ashura']*9)
+        b._relieve_hand_pressure = Mock()
+        self.assertEqual(b.deploy_shikigami_from_hand(), ['umibouzu'])
+        b._relieve_hand_pressure.assert_not_called()
+
+    def test_only_one_free_slot_needed(self):
+        b = self.b
+        self.grid[1] = 'hakurou'
+        self.hand('zashiki_Warashi', *['ashura']*9)
+        for c in b.cards:
+            c['type'] = 'shikigami'
+        def sell(card, **kwargs):
+            self.assertEqual(card['name'], 'ashura')
+            b.cards.remove(card)
+            return 'success'
+        b._sell_hand_card_confirmed = Mock(side_effect=sell)
+        b._relieve_hand_pressure = Mock()
+        b.deploy_shikigami_from_hand()
+        self.assertEqual(self.grid[1], 'zashiki_Warashi')
+        self.assertEqual(len(b.cards), 9)
+        b._sell_hand_card_confirmed.assert_called_once()
+        b._relieve_hand_pressure.assert_not_called()
+
+    def test_time_spent_inspecting_prevents_late_recall(self):
+        b = self.b
+        self.grid[1] = 'ashura'
+        self.hand('zashiki_Warashi')
+        def inspect(pos):
+            b._read_remaining_time = lambda: 3
+            return 'ashura'
+        b._inspect_board_name = inspect
+        b.deploy_shikigami_from_hand()
+        b._drag_chess.assert_not_called()
+
+    def test_unknown_is_rechecked_next_round(self):
+        b = self.b
+        self.grid[1] = None
+        self.hand('zashiki_Warashi')
+        b.deploy_shikigami_from_hand()
+        b._read_round_number = lambda: 23
+        self.grid[1] = 'zashiki_Warashi'
+        b.deploy_shikigami_from_hand()
+        self.assertIn('zashiki_Warashi', b._board_lineup_names)
+        b.deploy_shikigami_hand_card.assert_not_called()
+
+    def test_free_slot_first_when_hand_full(self):
+        b = self.b
+        self.grid.update({1:'ashura', 9:'kappa'})
+        b._confirm_lineup_position('kappa', 9)
+        self.hand('zashiki_Warashi', 'kaoru', *['kappa']*8)
+        b._make_recall_space = Mock(return_value=False)
+        self.assertEqual(b.deploy_shikigami_from_hand(), ['kaoru', 'zashiki_Warashi'])
+        b._make_recall_space.assert_not_called()
+
+    def test_discovered_goldfish_does_not_cost_a_unit(self):
+        b = self.b
+        self.grid.update({12:'fish', 6:'ashura', 2:'kaoru', 4:'shouzu', 8:'kujira', 9:'kappa'})
+        for pos in (2, 4, 8, 9):
+            b._confirm_lineup_position(self.grid[pos], pos)
+        def inspect(pos):
+            if pos == 12:
+                b._arakawa_goldfish_current_position = pos
+                return None
+            return self.grid[pos]
+        b._inspect_board_name = inspect
+        self.hand('zashiki_Warashi')
+        b.deploy_shikigami_from_hand()
+        self.assertEqual(self.grid[1], 'zashiki_Warashi')
+        self.assertFalse(self.recalled)
+
+    def test_no_routine_inspection_of_confirmed_positions(self):
+        b = self.b
+        self.grid[1] = 'zashiki_Warashi'
+        b._confirm_lineup_position('zashiki_Warashi', 1)
+        self.hand('zashiki_Warashi')
+        b._prepare_before_shop()
+        b._inspect_board_name.assert_not_called()
+        b._detect_pending_arakawa_goldfish.assert_not_called()

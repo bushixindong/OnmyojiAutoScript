@@ -381,7 +381,7 @@ class ChessLegacyScriptTask(
                     # 12 秒保护只约束后面的升级/刷新循环，不影响这次买卡。
                     if not self._prepare_before_shop():
                         continue
-                    if self.purchase_lineup_cards_once() is not None:
+                    if self._purchase_for_preparation():
                         self._run_preparation_economy_until_time_limit()
                     if not self._is_preparation_mode():
                         time.sleep(self.SLOW_POLL_INTERVAL)
@@ -429,11 +429,6 @@ class ChessLegacyScriptTask(
             return False
         # deploy_shikigami_from_hand 内部负责确认商店关闭、人数上限和
         # 每次拖动后的重新定位，准备阶段不重复实现这些约束。
-        if self._hand_capacity_count() >= 10:
-            self._relieve_hand_pressure()
-        if not self._is_preparation_mode():
-            return False
-        self._audit_board_positions()
         self.deploy_shikigami_from_hand()
         if self._is_shop_open() or not self._is_preparation_mode():
             logger.warning(

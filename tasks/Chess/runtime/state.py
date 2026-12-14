@@ -66,8 +66,9 @@ class ChessGameState:
     board_position_snapshot: dict[str, Any] | None = None
     board_actual_positions: dict[str, int] = field(default_factory=dict)
     board_missing_once: set[str] = field(default_factory=set)
-    board_audit_round: int | None = None
-    board_audit_cursor: int = 0
+    placement_round: int | None = None
+    inspected_positions: dict[int, str | None] = field(default_factory=dict)
+    deferred_deployments: set[str] = field(default_factory=set)
     player_deployed_positions: set[int] = field(default_factory=set)
     board_shikigami_attributes: dict[str, Any] = field(default_factory=dict)
     board_special_units: dict[str, Any] = field(default_factory=dict)
