@@ -465,7 +465,7 @@ class ChessLegacyScriptTask(
             {3: 1, 4: 2}.get(round_no, 0)
             if early_enabled and round_no is not None else 0
         )
-        if early_target and not self._economy_emergency():
+        if early_target and not self._economy_emergency() and not self._healthy_economy():
             self._run_early_experience_purchase(round_no, early_target)
             self._finish_economy_cycle(
                 f'early-round experience override, round={round_no}'

@@ -36,6 +36,7 @@ class ChessRoundProgress:
     battle_hand_cleanup_done: bool = False
     battle_hand_cleanup_status: str | None = None
     hyakki_round_seen: bool = False
+    healthy_spending_started: bool = False
 
 
 @dataclass

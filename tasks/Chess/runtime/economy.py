@@ -202,7 +202,10 @@ class ChessEconomyMixin:
             )
             return False
 
-        affordable = gold >= price
+        # 免费商店先买预设卡，付费刷新后的每一张卡都要重新核算余额。
+        reserve = (self._healthy_reserve() if self._healthy_economy()
+                   and self.chess_state.round.healthy_spending_started else 0)
+        affordable = gold - price >= reserve
         logger.debug(
             'Chess shop affordability: '
             f'slot={slot_index}, gold={gold}, price={price}, '
@@ -751,6 +754,16 @@ class ChessEconomyMixin:
             self.deploy_shikigami_from_hand(final_pass=False)
         return self._is_preparation_mode()
 
+    def _healthy_economy(self):
+        """只用本回合已确认的健康血量，紧急策略仍优先。"""
+        state = self.chess_state
+        return (state.round is not None and state.health_read_round == state.round.round_no
+                and (state.current_health or 0) > 50 and not self._economy_emergency())
+
+    def _healthy_reserve(self):
+        cfg = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+        return int(getattr(cfg, 'economy_reserve_healthy', 50))
+
     def _reset_economy_state(self) -> None:
         """重置单局可暂停的回目结束任务和商店状态。"""
         self._economy_pending = False
@@ -797,8 +810,8 @@ class ChessEconomyMixin:
             logger.warning(f'Cannot execute Chess {label}: button is missing')
             return 'no_progress'
 
-        # 残血升阶逐次核对经验差值，扣款不明时禁止重复点击。
-        attempts = 1 if rush_upgrade else self.ECONOMY_CONFIRM_RETRIES
+        # 专项升阶扣款不明时禁止重复点击。
+        attempts = 1 if rush_upgrade or self._healthy_economy() else self.ECONOMY_CONFIRM_RETRIES
         for attempt in range(1, attempts + 1):
             logger.debug(
                 f'Chess {label}: fixed click attempt={attempt}, '
@@ -1174,6 +1187,8 @@ class ChessEconomyMixin:
 
     def _economy_sequence_for_level(self, level: int) -> tuple[str, ...]:
         """保留原升级/刷新顺序；本回合无刷新额度时仅升级。"""
+        if self._healthy_economy():
+            return ('experience',) if level < 8 else ('refresh',)
         if self._economy_emergency() or level >= self._lineup_final_level():
             return ('refresh',)
         if level <= 5 or not self._economy_refresh_quota_available(level):
@@ -1183,6 +1198,8 @@ class ChessEconomyMixin:
         return ('experience', 'refresh', 'refresh')
 
     def _economy_reserve_for_level(self, level: int) -> int:
+        if self._healthy_economy():
+            return self._healthy_reserve()
         if self._economy_emergency() or level >= self._lineup_final_level():
             return 0
         config = getattr(self.config, 'chess', None)
@@ -1234,6 +1251,13 @@ class ChessEconomyMixin:
         rush_upgrade: bool = False,
     ) -> bool:
         reserve = self._economy_reserve_for_level(level)
+        if self._healthy_economy():
+            if not self.chess_state.round.healthy_spending_started:
+                return False
+            if level < 8:
+                return operation == 'experience' and gold - self.EXPERIENCE_COST >= reserve
+            # 刷完至少还能买一张 1 费卡。
+            return operation == 'refresh' and gold - self.SHOP_REFRESH_COST > reserve
         if operation == 'experience':
             if rush_upgrade:
                 return (level == 7 and gold >= self.EXPERIENCE_COST and self._economy_emergency()
@@ -1273,6 +1297,9 @@ class ChessEconomyMixin:
                 )
                 return 'blocked'
 
+            # 首次买卡后才判断启动门槛。已启动时允许 54 → 50，跨阶段保持同一预算。
+            if self._healthy_economy() and gold > self._healthy_reserve() + self.EXPERIENCE_COST:
+                self.chess_state.round.healthy_spending_started = True
             operation = self._next_economy_operation(level)
             if operation == 'refresh':
                 hand = self._hand_capacity_count()
@@ -1300,10 +1327,11 @@ class ChessEconomyMixin:
                     'buy experience',
                     allow_hidden=battle_mode,
                 )
-                if result == 'no_progress':
+                if result == 'no_progress' or (self._healthy_economy() and result != 'success'):
                     return 'blocked'
                 self._advance_economy_operation_counter(level)
-                purchased = self.purchase_lineup_cards_once()
+                # 升级不会更换商店，健康策略只在实际刷新后重新扫描。
+                purchased = [] if self._healthy_economy() else self.purchase_lineup_cards_once()
                 if purchased is None:
                     return 'blocked'
             else:

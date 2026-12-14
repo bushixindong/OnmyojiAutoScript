@@ -54,12 +54,12 @@ class ChessConfig(ConfigBase):
 
     economy_reserve_healthy: int = Field(
         title='金币保留-血量健康', default=50, ge=0, le=200,
-        description='血量≥60 时升级/刷新前保留的金币。默认 50（与上游一致）；调低可让金币更早投入升级，减少金币堆积。买卡不受此值限制。',
+        description='本回合确认血量大于 50 时，先买免费商店的预设卡。余额高于保留值加 4 时，未满 8 人口买经验，满 8 人口刷新买卡。默认保留 50 金币。',
     )
 
     economy_reserve_low_health: int = Field(
         title='金币保留-血量偏低', default=40, ge=0, le=200,
-        description='血量 20-59 时升级/刷新前保留的金币。默认 40（与上游一致）。',
+        description='血量不高于 50 且未进入紧急或激进刷新时，未达阵容目标人口前保留的金币。默认 40。',
     )
 
     economy_emergency_health: int = Field(
