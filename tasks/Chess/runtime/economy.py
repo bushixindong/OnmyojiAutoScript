@@ -736,7 +736,7 @@ class ChessEconomyMixin:
     def purchase_lineup_cards_once(self) -> list[str] | None:
         """确保商店打开后扫描并购买，不负责关闭商店。
 
-        不套 @economy_scope：买卡本身不应受备阶段最后 12 秒闸门限制，
+        首次买卡不套 @economy_scope，避免受升级和刷新的时间限制，
         该闸门只应约束升级/刷新循环。否则备阶段末段连一次买卡都做不了，
         金币持续堆积。模式/回目校验由 _is_purchase_allowed() 负责。
         """
@@ -786,6 +786,7 @@ class ChessEconomyMixin:
         label: str,
         allow_hidden: bool,
         ignore_reserve: bool = False,
+        rush_upgrade: bool = False,
     ) -> str:
         """点击经济按钮，以金币下降确认；返回 success/no_progress/unknown。"""
         gold_before = self._read_shop_gold()
@@ -796,7 +797,9 @@ class ChessEconomyMixin:
             logger.warning(f'Cannot execute Chess {label}: button is missing')
             return 'no_progress'
 
-        for attempt in range(1, self.ECONOMY_CONFIRM_RETRIES + 1):
+        # 残血升阶逐次核对经验差值，扣款不明时禁止重复点击。
+        attempts = 1 if rush_upgrade else self.ECONOMY_CONFIRM_RETRIES
+        for attempt in range(1, attempts + 1):
             logger.debug(
                 f'Chess {label}: fixed click attempt={attempt}, '
                 f'gold_before={gold_before}'
@@ -805,7 +808,8 @@ class ChessEconomyMixin:
             gold = self._read_shop_gold()
             if (level is None or gold is None
                     or not self._can_execute_economy_operation(
-                        level, gold, 'experience', ignore_reserve=ignore_reserve)):
+                        level, gold, 'experience', ignore_reserve=ignore_reserve,
+                        rush_upgrade=rush_upgrade)):
                 return 'no_progress'
             self._clear_economy_click_history()
             if not self._economy_action_allowed():
@@ -955,6 +959,7 @@ class ChessEconomyMixin:
         slots = self._shop_slots()
         before = self._shop_slot_refresh_snapshot(slots=slots)
         for attempt in range(1, self.ECONOMY_CONFIRM_RETRIES + 1):
+            self._finishing_rush_refresh = False
             level = self._read_level()
             gold = self._read_shop_gold()
             round_no = self._read_round_number()
@@ -968,6 +973,8 @@ class ChessEconomyMixin:
             if not self._battle_refresh_time_allowed():
                 return 'no_progress'
             self.click(self.I_REFRESH)
+            if not allow_hidden and self._economy_emergency():
+                self._finishing_rush_refresh = True
             # 按实际点击计数；确认失败也计入额度，避免重试超限。
             counts = self.chess_state.economy_refresh_counts
             counts[round_no] = counts.get(round_no, 0) + 1
@@ -1068,7 +1075,7 @@ class ChessEconomyMixin:
             getattr(self.config, 'chess', None), 'chess_config', None
         )
         emergency = getattr(chess_config, 'economy_emergency_health', 20)
-        # 残血激进刷新：血量低于独立阈值时同样切到"只刷新买卡"模式。
+        # 血量低于任一阈值即停止常规升级，优先刷新买卡。
         # 取两者中更高的阈值，任一触发即进入激进模式。0 表示关闭该项。
         rush = getattr(chess_config, 'low_health_rush_health', 30)
         threshold = max(
@@ -1076,6 +1083,85 @@ class ChessEconomyMixin:
             int(rush) if rush else 0,
         )
         return health < threshold
+
+    def _economy_min_seconds(self):
+        """保留现有残血开关与阈值，分档缩短备战预留时间。"""
+        if not self._economy_emergency():
+            return 12
+        health = self.chess_state.current_health
+        return 4 if health < 10 else 5 if health < 20 else 7
+
+    def _read_seven_level_gap(self):
+        from module.atom.ocr import RuleOcr
+        # 1280×720 经验按钮上方。只接受七阶完整进度，误读时继续刷卡。
+        roi = (51, 548, 84, 34)
+        rule = RuleOcr(name='chess_seven_experience', roi=roi, area=roi,
+                       mode='Single', method='Default', keyword='')
+        text = self._normalize_ocr_text(self._ocr_rule(rule))
+        match = re.fullmatch(r'([0-9]{1,2})[/／]48', text)
+        if match and 0 <= int(match[1]) < 48:
+            return 48 - int(match[1])
+        return None
+
+    def _try_rush_upgrade(self, round_no):
+        """仅在能立即补第八人时尝试升阶，留足刷新预算和上阵时间。"""
+        state = self.chess_state
+        cfg = getattr(getattr(self.config, 'chess', None), 'chess_config', None)
+        rush = getattr(cfg, 'low_health_rush_health', 30) or 0
+        if (round_no is None or state.rush_upgrade_round == round_no
+                or state.current_health is None or state.current_health >= rush
+                or state.health_read_round != round_no
+                or self._lineup_final_level() != 8 or len(self._board_lineup_names) != 7
+                or self._read_level() != 7 or (self._read_remaining_time() or 0) < 12):
+            return
+        if not self._ensure_shop_closed() or not self._is_preparation_mode():
+            return
+        missing = set(self.shikigami_deploy_positions) - self._board_lineup_names
+        if not any(c['name'] in missing and c['score'] >= self.HAND_DEPLOY_TEMPLATE_THRESHOLD
+                   for c in self._frame_card_scan('card')):
+            return
+        state.rush_upgrade_round = round_no
+        budget = min(16, (self._read_shop_gold() or 0) // 4)
+        previous = 49
+        while budget >= self.EXPERIENCE_COST and self._is_preparation_mode():
+            if self._read_round_number() != round_no or (self._read_remaining_time() or 0) < 12:
+                return
+            gap = self._read_seven_level_gap()
+            if gap is None or gap >= previous or gap > budget:
+                return
+            previous = gap
+            result = self._click_economy_button_and_confirm_gold(
+                self.I_EXPERIENCE, self.EXPERIENCE_COST, 'rush level eight',
+                allow_hidden=False, rush_upgrade=True)
+            if result != 'success':
+                return
+            budget -= self.EXPERIENCE_COST
+            level = self._read_level()
+            if level == 8:
+                self.deploy_shikigami_from_hand(final_pass=False)
+                return
+            if level != 7:
+                return
+
+    def _clear_rush_hand(self, battle_mode):
+        """只在残血时尝试清一次，不反复刷新满手棋盘。"""
+        mode = '战' if battle_mode else '备'
+        if not self._economy_action_allowed() or not self._ensure_shop_closed(allowed_modes=(mode,)):
+            return False
+        if battle_mode:
+            if not self._battle_refresh_time_allowed():
+                return False
+            self.cleanup_non_lineup_hand_cards(allowed_modes=('战',), emergency=True)
+        else:
+            self.deploy_shikigami_from_hand(final_pass=False)
+            if self._is_preparation_mode() and self._hand_capacity_count() >= 9:
+                self._relieve_hand_pressure()
+        self.screenshot()
+        if self._read_chess_mode() != mode or not self._economy_action_allowed():
+            return False
+        count = self._hand_capacity_count()
+        logger.info(f'Chess rush cleanup: mode={mode}, hand={count}/10')
+        return count < 9
 
     def _economy_refresh_quota_available(self, level: int) -> bool:
         if self._economy_emergency() or level >= self._lineup_final_level():
@@ -1145,9 +1231,13 @@ class ChessEconomyMixin:
         gold: int,
         operation: str,
         ignore_reserve: bool = False,
+        rush_upgrade: bool = False,
     ) -> bool:
         reserve = self._economy_reserve_for_level(level)
         if operation == 'experience':
+            if rush_upgrade:
+                return (level == 7 and gold >= self.EXPERIENCE_COST and self._economy_emergency()
+                        and self._is_preparation_mode() and (self._read_remaining_time() or 0) >= 12)
             # 前期强制买经验只绕过 reserve 金币门槛，仍保留安全条件：
             # 非紧急血量、未到最终阶、买得起。
             if ignore_reserve:
@@ -1172,6 +1262,7 @@ class ChessEconomyMixin:
             return 'blocked'
 
         previous_battle_mode = getattr(self, '_economy_battle_mode', False)
+        previous_finishing = getattr(self, '_finishing_rush_refresh', False)
         self._economy_battle_mode = battle_mode
         try:
             level = self._read_level()
@@ -1185,6 +1276,9 @@ class ChessEconomyMixin:
             operation = self._next_economy_operation(level)
             if operation == 'refresh':
                 hand = self._hand_capacity_count()
+                if hand >= 9 and self._economy_emergency() and gold >= self.SHOP_REFRESH_COST:
+                    if self._clear_rush_hand(battle_mode):
+                        return 'pending'  # 重新读取金币、等级和阶段后再刷。
                 if hand >= 9:
                     logger.warning(f'Pause Chess refresh: hand={hand}/10, gold={gold}, '
                                    f'level={level}, deployed={sorted(self._board_lineup_names)}')
@@ -1239,6 +1333,10 @@ class ChessEconomyMixin:
                     return 'blocked'
             if (not battle_mode and len(self._board_lineup_names) < level
                     and set(purchased) - self._board_lineup_names):
+                if self._economy_emergency() and self._is_preparation_mode():
+                    self.deploy_shikigami_from_hand(final_pass=False)
+                    if self._is_preparation_mode() and self._board_lineup_names.issuperset(purchased):
+                        return 'pending'
                 self._finish_economy_cycle('deploy newly purchased lineup members')
                 return 'complete'
             self._economy_step_state = 'ready'
@@ -1269,4 +1367,5 @@ class ChessEconomyMixin:
             )
             return 'complete'
         finally:
+            self._finishing_rush_refresh = previous_finishing
             self._economy_battle_mode = previous_battle_mode

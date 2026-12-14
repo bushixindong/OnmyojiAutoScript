@@ -197,6 +197,17 @@ class ChessRecoveryMixin:
         """先处理积压的手牌和满员换阵，不让刷店耗尽备战时间。"""
         if not self._ensure_shop_closed() or not self._is_preparation_mode():
             return False
+        state = self.chess_state
+        # 首帧昵称被遮挡或血量为空时换帧重读，不在同一截图上重复 OCR。
+        for _ in range(2):
+            if (state.health_attempt_round is None or state.health_attempt_round != self._read_round_number()
+                    or not state.health_attempts or state.health_attempts >= 3
+                    or state.health_read_round == state.health_attempt_round
+                    or (self._read_remaining_time() or 0) < 6):
+                break
+            self.screenshot()
+            if not self._is_preparation_mode() or not self._ensure_shop_closed():
+                return False
         if any(card['name'] in self.shikigami_deploy_positions
                and card['name'] not in self._board_lineup_names
                for card in self._frame_card_scan('card')):

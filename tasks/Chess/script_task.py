@@ -378,7 +378,7 @@ class ChessLegacyScriptTask(
 
                 if phase == 'await_preparation':
                     # 先处理积压手牌，再独立购买一次。
-                    # 12 秒保护只约束后面的升级/刷新循环，不影响这次买卡。
+                    # 备战倒计时限制只约束后面的升级/刷新循环，不影响这次买卡。
                     if not self._prepare_before_shop():
                         continue
                     if self._purchase_for_preparation():
@@ -465,27 +465,24 @@ class ChessLegacyScriptTask(
             {3: 1, 4: 2}.get(round_no, 0)
             if early_enabled and round_no is not None else 0
         )
-        if early_target:
+        if early_target and not self._economy_emergency():
             self._run_early_experience_purchase(round_no, early_target)
             self._finish_economy_cycle(
                 f'early-round experience override, round={round_no}'
             )
             return
 
+        if self._economy_emergency():
+            self._try_rush_upgrade(round_no)
         self._schedule_economy_cycle()
         while getattr(self, '_economy_pending', False):
             if not self._is_preparation_mode():
                 return
             if self.appear(self.I_SELECT_GRIGRI):
                 return
-            # 只有升级/刷新循环受剩余时间限制；第二套布局从第一套阶段
-            # 框读取倒计时，第一套布局使用独立 now_time 区域。
-            remaining = self._read_remaining_time()
-            if remaining is not None and remaining < 12:
-                logger.info(
-                    'Stop Chess preparation upgrade/refresh loop: '
-                    f'remaining_time={remaining} < 12'
-                )
+            if not self._economy_action_allowed():
+                logger.info(f'Pause Chess economy: hp={self.chess_state.current_health}, '
+                            f'remaining={self._read_remaining_time()}, cutoff={self._economy_min_seconds()}')
                 return
             result = self._run_economy_atomic_batch(battle_mode=False)
             if result in ('complete', 'blocked'):

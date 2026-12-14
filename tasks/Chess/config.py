@@ -64,12 +64,12 @@ class ChessConfig(ConfigBase):
 
     economy_emergency_health: int = Field(
         title='紧急血量阈值', default=20, ge=1, le=100,
-        description='血量低于此值时停止升级、只刷新商店。默认 20（与上游一致）。',
+        description='血量低于此值时停止常规升级，优先刷新商店。默认 20。',
     )
 
     low_health_rush_health: int = Field(
         title='残血激进刷新阈值', default=30, ge=0, le=100,
-        description='血量低于此值时把金币全部转化为战力：停止买经验、持续刷新商店购买预设阵容卡，直到金币不足或备阶段时间用尽。设为 0 关闭（回退到仅用紧急血量阈值）。默认 30。',
+        description='血量低于此值时不保留金币，优先刷新买卡。七阶且第八名阵容式神已在手时，时间和金币充足可尝试升八阶。设为 0 关闭，仅保留紧急刷新。默认 30。',
     )
 
     early_experience_purchase: bool = Field(

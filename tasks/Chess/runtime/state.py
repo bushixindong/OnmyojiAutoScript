@@ -77,6 +77,9 @@ class ChessGameState:
     player_name: str | None = None
     first_hyakki_round: int | None = None
     health_read_round: int | None = None
+    health_attempt_round: int | None = None
+    health_attempts: int = 0
+    rush_upgrade_round: int | None = None
     current_health: int | None = None
 
     def begin_game(self) -> None:

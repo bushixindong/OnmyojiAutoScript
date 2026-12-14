@@ -22,10 +22,10 @@ class ChessStateLoopMixin:
             frame_id = getattr(self.device, 'image_frame_id', None)
             self.chess_state.observe(frame_id or id(image), **values)
 
+    @same_frame
     def _read_current_health(self) -> int | None:
         """首次百鬼后，在每回合首个确认关店画面读取本人生命。"""
         import re
-        import numpy as np
         from module.atom.ocr import RuleOcr
 
         state = self.chess_state
@@ -37,17 +37,20 @@ class ChessStateLoopMixin:
             return state.current_health
         if self._shop_assumed_open or self._shop_refresh_marker_visible():
             return state.current_health
-        state.health_read_round = round_no
+        if state.health_attempt_round != round_no:
+            state.health_attempt_round = round_no
+            state.health_attempts = 0
+        if state.health_attempts >= 3:
+            return state.current_health
+        state.health_attempts += 1
         image = self.device.image
         matches = []
         for result in self.O_NAME_RANGE.detect_and_ocr(image):
             text = self._normalize_ocr_text(result.ocr_text)
             if text != state.player_name:
                 continue
-            points = np.asarray(result.box)
-            right, bottom = points.max(axis=0)
-            right += self.O_NAME_RANGE.roi[0]
-            bottom += self.O_NAME_RANGE.roi[1]
+            right = max(point[0] for point in result.box) + self.O_NAME_RANGE.roi[0]
+            bottom = max(point[1] for point in result.box) + self.O_NAME_RANGE.roi[1]
             matches.append((int(right), int(bottom)))
         if len(matches) == 1:
             right, bottom = matches[0]
@@ -57,10 +60,14 @@ class ChessStateLoopMixin:
             if width > 0 and height > 0:
                 roi = (left, top, width, height)
                 rule = RuleOcr(name='chess_current_health', roi=roi, area=roi,
-                               mode='Digit', method='Default', keyword='')
+                               mode='Single', method='Default', keyword='')
                 raw = self._normalize_ocr_text(self._ocr_rule(rule))
-                if re.fullmatch(r'\d{1,3}', raw) and 0 <= int(raw) <= 100:
+                if re.fullmatch(r'\d{1,3}', raw) and 1 <= int(raw) <= 100:
                     state.current_health = int(raw)
+                    state.health_read_round = round_no
+        if state.health_read_round != round_no:
+            logger.warning(f'Chess health unresolved: round={round_no}, '
+                           f'attempt={state.health_attempts}/3, last={state.current_health}')
         self._record_observation(player_name=state.player_name,
                                  current_health=state.current_health)
         logger.info(f'Chess player health: round={round_no}, '
@@ -78,8 +85,17 @@ class ChessStateLoopMixin:
         observed_round = self._read_round_number()
         if observed_round is None or (round_no is not None and observed_round != round_no):
             return
+        state = self.chess_state
+        needs_health = (state.player_name and state.first_hyakki_round is not None
+                        and observed_round > state.first_hyakki_round
+                        and state.health_read_round != observed_round
+                        and (state.health_attempt_round != observed_round or state.health_attempts < 3))
+        needs_board = (observed_round not in state.preparation_lineup_checked_rounds
+                       and self._read_chess_mode() == '备')
+        if not needs_health and not needs_board:
+            return
         if (self._shop_assumed_open or self._shop_refresh_marker_visible()
-                or self.appear(self.I_SELECT_GRIGRI)):
+                or self._round_grigri_visible()):
             return
         image = self.device.image
         key = (getattr(self.device, 'image_frame_id', None), id(image), observed_round)
@@ -128,6 +144,11 @@ class ChessStateLoopMixin:
         self._record_observation(in_game=value)
         return value
 
+    @same_frame
+    def _round_grigri_visible(self):
+        return self.appear(self.I_SELECT_GRIGRI)
+
+    @same_frame
     def _shop_refresh_marker_visible(self) -> bool:
         value = super()._shop_refresh_marker_visible()
         self._record_observation(shop_refresh_visible=value)
@@ -146,6 +167,8 @@ class ChessStateLoopMixin:
         state.player_name = None
         state.first_hyakki_round = None
         state.health_read_round = None
+        state.health_attempt_round = None
+        state.health_attempts = 0
         state.current_health = None
         if state.observation is not None:
             state.observation = replace(state.observation,
@@ -193,7 +216,7 @@ class ChessStateLoopMixin:
             return
         if (self._read_round_number() != round_no
                 or self._read_chess_mode() != '备'
-                or self.appear(self.I_SELECT_GRIGRI)):
+                or self._round_grigri_visible()):
             return
         if (self._shop_refresh_marker_visible()
                 or self._shop_assumed_open):
@@ -204,6 +227,32 @@ class ChessStateLoopMixin:
         self._reconcile_preparation_lineup(slots)
         checked.add(round_no)
 
+    def _idle_poll_interval(self, mode, progress, remaining):
+        """只降低空闲帧频率，操作中和回目切换时沿用设备间隔。"""
+        if mode == '战':
+            if not (progress.battle_hand_cleanup_done and progress.battle_economy_done):
+                return 0
+        elif mode == '鬼':
+            turn = getattr(self, '_hyakki_turn', None)
+            if not turn or turn.key != (self.chess_state.game_number, progress.round_no):
+                return 0
+            if turn.throws < 2:
+                # 本人锁定或解锁后的强制等待期无需逐帧做昵称 OCR。
+                if turn.unlocked_at is None:
+                    return self.SCREENSHOT_INTERVAL
+                left = turn.wait_seconds - (time.monotonic() - turn.unlocked_at)
+                return min(self.ACTION_SETTLE_INTERVAL, max(0, left))
+        elif mode == '备':
+            if not progress.preparation_done:
+                return 0
+        elif mode != '待':
+            return 0
+        if remaining is not None and remaining <= 3:
+            return self.SCREENSHOT_INTERVAL
+        if mode == '待' or remaining is None:
+            return self.ACTION_SETTLE_INTERVAL
+        return self.SLOW_POLL_INTERVAL
+
     def run_one_round(self, round_no: int) -> int | None:
         """观察→决策→同步执行；原动作及优先级不变。"""
         progress = self.chess_state.begin_round(round_no)
@@ -211,9 +260,10 @@ class ChessStateLoopMixin:
         logger.debug(f'Chess round {round_no}')
 
         while True:
+            started = time.monotonic()
             self.device.stuck_record_clear()
             self.screenshot()
-            if self.appear(self.I_SELECT_GRIGRI):
+            if self._round_grigri_visible():
                 self._record_observation(grigri_visible=True)
                 self._publish_chess_events(grigri_visible=True)
                 logger.info(
@@ -244,7 +294,7 @@ class ChessStateLoopMixin:
                 )
             observed_round = self._read_round_number()
             mode = self._read_chess_mode()
-            self._read_remaining_time()
+            remaining = self._read_remaining_time()
             if observed_round == round_no and mode is not None:
                 self._inspect_closed_shop_once(round_no)
             round_transition_pending = (
@@ -255,7 +305,7 @@ class ChessStateLoopMixin:
                 mode is not None or self._is_in_chess_game()
             )
             grigri_visible = (
-                self.appear(self.I_SELECT_GRIGRI)
+                self._round_grigri_visible()
                 if not round_transition_pending and mode == '备'
                 else False
             )
@@ -352,7 +402,12 @@ class ChessStateLoopMixin:
                             'complete; wait for 战/鬼/待'
                         )
 
-            # 下一轮截图由设备的 combat 截图限速控制，不叠加固定轮询等待。
+            # 只补足空闲轮询周期，截图、识别与操作耗时已包含在内。
+            if observed_round == round_no and decision.action is not ChessAction.PREPARE:
+                interval = self._idle_poll_interval(mode, progress, remaining)
+                delay = interval - (time.monotonic() - started)
+                if delay > 0:
+                    time.sleep(delay)
 
 
 def _game_state_property(name):

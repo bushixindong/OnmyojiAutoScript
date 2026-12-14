@@ -47,7 +47,13 @@ def economy_action_allowed(self):
     remaining = self._read_remaining_time()
     cache = getattr(self, '_detail_frame_cache', None)
     age = max(0, time.monotonic() - cache[2]) if cache and len(cache) > 2 else 0
-    return remaining is None or remaining - age >= 12
+    cutoff = self._economy_min_seconds()
+    if cutoff == 12:
+        return remaining is None or remaining - age >= cutoff
+    # 倒计时显示整数。已开始的刷新仍需确认并买牌，不能在下一秒丢掉结果。
+    if getattr(self, '_finishing_rush_refresh', False):
+        cutoff = 3
+    return remaining is not None and remaining - age > cutoff - 1
 
 
 def timed_action(method):
