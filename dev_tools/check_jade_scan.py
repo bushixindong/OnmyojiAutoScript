@@ -4,10 +4,80 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_slots, last_unseen, login_server
+from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_slots, login_server
 
 
 class JadeScanTest(unittest.TestCase):
+    def simulated_task(self, pages=(), *, real_open=False):
+        """Run the real account loop without importing the Android UI stack."""
+        from unittest.mock import MagicMock
+        from tasks.JadeScan import scan
+
+        source = Path('tasks/JadeScan/script_task.py')
+        tree = ast.parse(source.read_text(encoding='utf-8'))
+        methods = {'scan_account', 'next_role', 'role_pages', 'select_account',
+                   'confirm_merged_role', 'wait_role_courtyard'}
+        if real_open:
+            methods.add('open_accounts')
+        tree.body = [node for node in ast.walk(tree)
+                     if isinstance(node, ast.FunctionDef) and node.name in methods]
+        from time import monotonic
+        namespace = dict(vars(scan), logger=MagicMock(), ScanError=RuntimeError, monotonic=monotonic)
+        exec(compile(tree, str(source), 'exec'), namespace)
+        task = MagicMock()
+        task.open_accounts.return_value = bool(pages)
+        task.first_account = None
+        task.visited = set()
+        for name in methods:
+            setattr(task, name, namespace[name].__get__(task))
+        task.role_page.side_effect = pages
+        task.count_jade.return_value = 0
+        return task
+
+    def test_plan_before_login_and_stop_after_last_server(self):
+        from dataclasses import replace
+        from tasks.JadeScan.scan import Card
+
+        first = Card('网易-同心一意', '甲', 572, 164, '', 60)
+        second = Card('永远的平安京', '乙', 906, 164, '', 31)
+        low = Card('网易-相知相依', '丙', 572, 287, '4 级，低于 30 级', 4)
+        moved = replace(second, x=572, name='错字')
+        extra = replace(first, server='误读区服', x=906)
+        for third in (low, replace(low, level=None, reason='等级未确认')):
+            page = [first, second, third]
+            pages = [page, [extra, moved, low]]
+            if third.level is None:
+                pages.insert(0, page)
+            task = self.simulated_task(pages)
+            self.assertEqual(task.scan_account('test'), third.level is not None)
+            self.assertEqual(task.open_roles.call_count, 2)
+            self.assertEqual([c.args[0] for c in task.enter_role.call_args_list], [first, moved])
+
+    def test_plan_overlapping_pages_before_first_entry(self):
+        from tasks.JadeScan.scan import Card
+
+        first = Card('一区', '甲', 572, 164, '', 60)
+        last = Card('二区', '乙', 906, 164, '', 31)
+        low = Card('三区', '丙', 572, 533, '低于 30 级', 4)
+        bottom = [low, last]
+        task = self.simulated_task([[first, low], bottom, bottom, [first]])
+        self.assertTrue(task.scan_account('test'))
+        self.assertEqual([c.args[0] for c in task.enter_role.call_args_list], [last, first])
+        self.assertEqual(task.open_roles.call_count, 2)
+
+    def test_plan_scroll_back_and_retry_blank_only(self):
+        from tasks.JadeScan.scan import Card
+
+        first = Card('一区', '甲', 572, 164, '', 60)
+        low = Card('二区', '乙', 572, 533, '低于 30 级', 4)
+        top, bottom = [first, low], [low]
+        task = self.simulated_task([top, bottom, bottom, bottom, top, top])
+        task.count_jade.side_effect = [None, 0]
+        self.assertTrue(task.scan_account('test'))
+        self.assertEqual(task.device.swipe.call_args.kwargs['p1'], (680, 305))
+        self.assertEqual(task.open_roles.call_count, 2)
+        self.assertEqual([c.args[0] for c in task.enter_role.call_args_list], [first, first])
+
     def test_relogin_budget_per_server(self):
         from tasks.JadeScan.scan import Card, ServerProgress
 
@@ -215,7 +285,43 @@ class JadeScanTest(unittest.TestCase):
         self.assertFalse(account_key('添加账号'))
         self.assertFalse(account_key('注销中'))
 
+    def test_verified_account_skips_list(self):
+        task = self.simulated_task(real_open=True)
+        task.login_dialog.return_value = task.login_button.return_value = True
+        task.selected_matches.return_value = True
+        self.assertEqual(task.select_account('same'), 'same')
+        task.selected_matches.assert_called_once_with('same', False)
+        task.account_page.assert_not_called()
+        task.device.swipe.assert_not_called()
+        task.device.click.assert_not_called()
+
+    def test_fast_bottom_waits_for_stable_last_row(self):
+        task = self.simulated_task()
+        stable = ({'b': (520, 460)}, True)
+        task.account_page.side_effect = [
+            ({'a': (520, 380)}, False), ({'a': (520, 460)}, True), stable, stable, stable]
+        self.assertEqual(task.select_account(), 'b')
+        task.device.swipe.assert_called_once_with(p1=(634, 585), p2=(637, 290),
+                                                  duration=0.10, control_name='jade_account_to_bottom')
+        task.device.click.assert_called_once_with(520, 460)
+        self.assertEqual(task.first_account, 'b')
+
+    def test_medium_lookup_recovers_from_missing_ocr(self):
+        from unittest.mock import call
+
+        task = self.simulated_task()
+        stable = ({'same': (521, 398)}, True)
+        task.account_page.side_effect = [
+            ({'other': (520, 380)}, False), ({}, True), stable, stable]
+        self.assertEqual(task.select_account('same'), 'same')
+        task.device.swipe.assert_called_once_with(p1=(644, 500), p2=(647, 360),
+                                                  duration=0.20, control_name='jade_account_lookup')
+        self.assertEqual(task.frame.call_args_list, [call(0.30), call(0.25), call(0.25)])
+        task.device.click.assert_called_once_with(521, 398)
+        self.assertIsNone(task.first_account)
+
     def test_reordering_after_every_login(self):
+        task = self.simulated_task()
         order = [f'138****{i:04d}' for i in range(8)] + ['test', 'demo']
         expected = list(reversed(order))
         seen = []
@@ -225,20 +331,78 @@ class JadeScanTest(unittest.TestCase):
                 (489, 471, order[-1]), (545, 514, '上次登录 12-12'),
                 (520, 590, '添加新账号'), (787, 590, '画删除记录')])
             self.assertTrue(bottom)
-            key = last_unseen(rows, seen)
+            task.account_page.return_value = rows, bottom
+            key = task.select_account()
             if key is None:
                 break
             self.assertEqual(key, order[-1])
             seen.append(key)
+            task.visited.add(key)
             order.insert(0, order.pop())
         self.assertEqual(seen, expected)
         self.assertIsNone(key)
+        self.assertEqual(task.device.click.call_count, len(order))
+        task._drag_account_list.assert_not_called()
+
+    def test_first_account_reuse_and_stalled_order(self):
+        task = self.simulated_task()
+        task.account_page.return_value = ({'a': (500, 320), 'b': (500, 450)}, True)
+        task.visited.add(task.select_account())
+        self.assertEqual(task.select_account('b'), 'b')
+        with self.assertRaisesRegex(RuntimeError, '未扫描账号'):
+            task.select_account()
+        task.account_page.return_value = ({'b': (500, 450)}, True)
+        self.assertIsNone(task.select_account())
+        task.visited.add('a')
+        task.account_page.return_value = ({'a': (500, 450)}, True)
+        with self.assertRaisesRegex(RuntimeError, '非首个账号'):
+            task.select_account()
+
+    def test_merged_role_selection(self):
+        import numpy as np
+        from unittest.mock import call
+        from tasks.JadeScan.scan import Card
+
+        task = self.simulated_task()
+        card = Card('网易-相知相依', '甲', 572, 164, '', 60)
+        top = np.zeros((720, 1280, 3), dtype=np.uint8)
+        top[161:186, 270:298] = (252, 240, 194)
+        task.device.image = top
+        task.frame.return_value = np.roll(top, 124, axis=0)
+        task.login_ocr.model.ocr_single_line.return_value = ('点击屏幕进入游戏', .96)
+        task.words.return_value = [(150, 146, card.server), (160, 183, '网易-同心一意'),
+                                   (160, 308, '网易—相知相依')]
+        self.assertTrue(task.confirm_merged_role(card))
+        self.assertEqual(task.device.click.call_args_list, [call(158, 297), call(640, 623)])
+        task.device.click.reset_mock()
+        task.frame.return_value = top
+        with self.assertRaisesRegex(RuntimeError, '未确认原区服'):
+            task.confirm_merged_role(card)
+        self.assertNotIn(call(640, 623), task.device.click.call_args_list)
+        task.login_ocr.model.ocr_single_line.return_value = ('进入游戏', .99)
+        self.assertFalse(task.confirm_merged_role(card))
+
+    def test_wait_for_courtyard_after_merged_default(self):
+        import numpy as np
+        from tasks.JadeScan.scan import Card
+
+        task = self.simulated_task()
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        image[161:186, 270:298] = (252, 240, 194)
+        task.device.image = image
+        task.login_ocr.model.ocr_single_line.return_value = ('点击屏幕进入游戏', .96)
+        task.words.return_value = [(160, 183, '网易-同心一意'), (160, 308, '网易-相知相依')]
+        task.dismiss_overlay.return_value = False
+        task.at_courtyard.side_effect = [False, True]
+        task.wait_role_courtyard(Card('网易-同心一意', '甲', 572, 164, '', 60))
+        task.device.click.assert_called_once_with(640, 623)
+        self.assertEqual(task.frame.call_count, 3)
 
     def test_partial_rows_and_failed_login(self):
         rows, bottom = account_rows([(510, 272, 'clipped'), (540, 382, 'userA'),
                                      (540, 501, 'userB'), (590, 610, 'cropped')])
         self.assertFalse(bottom)
-        self.assertEqual(last_unseen(rows, {'userb'}), 'usera')
+        self.assertEqual(list(rows), ['usera', 'userb'])
         self.assertEqual(len(rows), 2)
         with self.assertRaises(ValueError):
             account_rows([(500, 310, 'abc'), (500, 430, 'abc')])

@@ -75,8 +75,40 @@ def account_rows(words):
     return rows, footer
 
 
-def last_unseen(rows, visited):
-    return next((key for key in reversed(rows) if key not in visited), None)
+def merged_selection(image, read_line):
+    """Locate the gold check on the separate post-merge character screen."""
+    import cv2
+
+    strip = image[95:700, 250:410]
+    r, g, b = strip.transpose(2, 0, 1)
+    gold = ((r > 242) & (g > 224) & (b > 151) & (b < 224)).astype('uint8')
+    if gold.sum() < 120:
+        return None
+    marks = [(250 + x + w // 2, 95 + y + h // 2)
+             for x, y, w, h, area in cv2.connectedComponentsWithStats(gold)[2][1:]
+             if 25 <= w <= 54 and 18 <= h <= 40 and 120 <= area <= 750]
+    if len(marks) != 1:
+        return None
+    prompt, score = read_line(image[604:644, 515:765])
+    if score >= 0.7 and '点击屏幕进入游戏' in clean(prompt):
+        return marks[0]
+    return None
+
+
+def merged_target(words, server, mark):
+    """Match the second line of a row only. The first line is a nickname."""
+    mx, my = mark
+    rows = {}
+    for x, y, text in sorted(words):
+        if not 0.31 * mx < x < 0.94 * mx:
+            continue
+        row = round((y - my - 10) / 124)
+        if abs(y - (my + 10 + row * 124)) <= 13:
+            rows[row] = rows.get(row, '') + text
+    matches = [row for row, text in rows.items() if server_key(text) == server_key(server)]
+    if len(matches) == 1:
+        return int(my + 124 * matches[0])
+    return None
 
 
 def resource_bar(image):
@@ -187,13 +219,15 @@ class ServerProgress:
     def __init__(self):
         self.done = set()
         self.pending = {}
-        self.eligible = set()
+        self.eligible = {}
+        self.planned = False
         self.blanks = {}
         self.failures = {}
         self.excluded = {}
 
     def observe(self, roster):
-        candidates = {}
+        if self.planned:
+            return self.pick(roster)
         for card in roster:
             key = server_key(card.server)
             if not key or key in self.done:
@@ -209,12 +243,21 @@ class ServerProgress:
                     self.pending.setdefault(key, card.reason)
                 continue
             self.excluded.pop(key, None)
-            self.eligible.add(key)
+            self.eligible[key] = card
             self.pending.setdefault(key, '未完成悬赏检查')
-            if self.failures.get(key, 0) < 2 and match_role(card, roster):
-                candidates[key] = card
-        return min(candidates.values(), key=lambda c: self.failures.get(server_key(c.server), 0),
-                   default=None)
+        return self.pick(roster)
+
+    def remaining(self):
+        return [key for key in self.eligible
+                if key not in self.done and self.failures.get(key, 0) < 2]
+
+    def pick(self, roster):
+        # Only the server and level survive a reorder. Always click a live card.
+        for key in sorted(self.remaining(), key=lambda k: self.failures.get(k, 0)):
+            candidate = match_role(self.eligible[key], roster)
+            if candidate:
+                return candidate
+        return None
 
     def blank_retry(self, card):
         """Return the next relogin number, or zero after three blank relogins."""

@@ -9,8 +9,9 @@ from tasks.Component.SwitchAccount.login_account import LoginAccount
 from tasks.GameUi.assets import GameUiAssets
 from tasks.Restart.assets import RestartAssets
 from tasks.JadeScan.scan import (Report, ServerProgress, account_rows, badge_level, card_appearance,
-                                 cards, jade_slots, last_unseen, login_server, login_text_frame,
-                                 masked, match_role, resource_bar, row_tops, selected_account_matches,
+                                 cards, jade_slots, login_server, login_text_frame,
+                                 masked, match_role, merged_selection, merged_target,
+                                 resource_bar, row_tops, selected_account_matches,
                                  server_key, wanted_state)
 from tasks.WantedQuests.assets import WantedQuestsAssets
 
@@ -32,6 +33,9 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
     role_ocr = RuleOcr(roi=(418, 131, 641, 481), area=(418, 131, 641, 481),
                        mode='Full', method='Default', keyword='', name='jade_role_cards')
     role_ocr.score = 0.5
+    merged_ocr = RuleOcr(roi=(90, 96, 246, 606), area=(90, 96, 246, 606),
+                         mode='Full', method='Default', keyword='', name='jade_merged_roles')
+    merged_ocr.score = 0.7
     login_ocr = RuleOcr(roi=(490, 498, 302, 137), area=(490, 498, 302, 137),
                         mode='Full', method='Default', keyword='', name='jade_login_server')
 
@@ -151,53 +155,61 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             return target
         # Each successful login moves to the front. Always go to the footer
         # for a new account. For another role keep the same verified account.
-        reverse = False
         previous = None
         stalled = 0
         for _ in range(48):
             rows, footer = self.account_page()
             key = target if target in rows else None
-            if target is None and (reverse or footer):
-                key = last_unseen(rows, self.visited)
+            if target is None and footer:
+                key = next(reversed(rows), None)
             if key:
                 self.frame(0.25)
                 check, still_bottom = self.account_page()
                 if (key not in check or abs(check[key][1] - rows[key][1]) > 5
                         or footer != still_bottom
-                        or (target is None and key != last_unseen(check, self.visited))):
+                        or (target is None and key != next(reversed(check), None))):
                     # Inertia can carry the final row into view between frames.
                     previous = None
                     stalled = 0
                     continue
+                if target is None:
+                    if key == self.first_account and key in self.visited:
+                        if check.keys() - self.visited:
+                            raise ScanError('首个账号仍在底部，但还有未扫描账号，请检查登录排序')
+                        self.click(self.C_SA_LOGIN_FORM_ACCOUNT_CLOSE_BTN)
+                        logger.info(f'勾协统计 · 底部再次出现首个账号 {masked(key)}，本轮结束')
+                        return None
+                    if key in self.visited:
+                        raise ScanError('底部重复出现非首个账号，无法确认遍历完成')
+                    if len(self.visited) >= 64:
+                        raise ScanError('账号数量超过保护上限')
+                    if self.first_account is None:
+                        self.first_account = key
                 self.device.click(*check[key])
                 self.fresh_selection = True
                 return key
-            if footer and target is None and not reverse:
-                reverse = True
-                previous = None
             positions = [(k, y) for k, (_, y) in rows.items()]
-            if target is None and not reverse and (not rows or previous == positions) and stalled < 2:
-                # A fast-moving list may briefly yield no complete OCR rows.
+            if (not rows or previous == positions or (target is not None and footer)) and stalled < 2:
+                # Re-read a moving list before swiping past a row or declaring it missing.
                 stalled += 1
                 previous = positions
-                self.frame(0.35)
+                self.frame(0.25)
                 continue
             stalled = 0
             if previous == positions or (footer and target is not None):
-                if reverse and rows and self.visited:
-                    self.click(self.C_SA_LOGIN_FORM_ACCOUNT_CLOSE_BTN)
-                    return None
                 raise ScanError('未能确认账号或列表底部')
             previous = positions
-            if target is None and not reverse:
+            if target is None:
                 # Only accelerate when seeking the end. Control.swipe multiplies
                 # ADB duration by 2.5, giving a 250 ms gesture on Android.
                 self.device.swipe(p1=(634, 585), p2=(637, 290), duration=0.10,
                                   control_name='jade_account_to_bottom')
                 self.frame(0.22)
             else:
-                self._drag_account_list(reverse=reverse)
-                self.frame(0.8)
+                # A 500 ms Android gesture with overlapping rows for same-account lookup.
+                self.device.swipe(p1=(644, 500), p2=(647, 360), duration=0.20,
+                                  control_name='jade_account_lookup')
+                self.frame(0.30)
         raise ScanError('账号列表超过扫描上限')
 
     def selected_matches(self, account, fresh):
@@ -289,33 +301,77 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                      lambda x, y: badge_level(image, x, y, self.role_ocr.model.ocr_single_line),
                      tops=tops)
 
-    def next_role(self, progress, preferred=None):
+    def role_pages(self, progress, reverse=False):
         previous = None
         for page in range(24):
             roster = self.role_page()
             if not roster or any(not c.server or '未确认' in c.reason for c in roster):
-                progress.observe(roster)
+                if not progress.planned:
+                    progress.observe(roster)
                 self.frame(0.4)
                 roster = self.role_page()
             if not roster:
                 raise ScanError('没有识别到角色，无法确认遍历完成')
-            target = progress.observe(roster)
-            if preferred:
-                target = match_role(preferred, roster)
-            if target:
-                return target
+            yield roster
             signature = [(server_key(c.server), c.x, c.y) for c in roster]
             # At the end, a further upward swipe leaves the list unchanged.
             if any(not c.server and '未确认' in c.reason for c in roster):
                 raise ScanError('有区服名称未识别，无法确认遍历完成')
-            if signature == previous or (page == 0 and len(roster) < 7
+            if signature == previous or (not reverse and page == 0 and len(roster) < 7
                                          and max(c.y for c in roster) < 520):
-                return None
+                return
             previous = signature
-            self.device.swipe(p1=(682, 523), p2=(680, 305), duration=0.24,
+            start, end = (682, 523), (680, 305)
+            if reverse:
+                start, end = end, start
+            self.device.swipe(p1=start, p2=end, duration=0.24,
                               control_name='jade_more_roles')
             self.frame(0.8)
-        raise ScanError('未确认角色列表底部')
+        raise ScanError('未确认角色列表边界')
+
+    def next_role(self, progress, preferred=None):
+        first = not progress.planned
+        if first:
+            for roster in self.role_pages(progress):
+                progress.observe(roster)
+            progress.planned = True
+            logger.info(f'勾协统计 · 待查区服 {progress.remaining()}，排除 {len(progress.excluded)} 个')
+            # Start on the last visible page to avoid reopening the account.
+            target = progress.pick(roster)
+            if target or not progress.remaining():
+                return target
+
+        for roster in self.role_pages(progress, reverse=first):
+            target = match_role(preferred, roster) if preferred else progress.pick(roster)
+            if target:
+                return target
+        return None
+
+    def confirm_merged_role(self, card):
+        read = self.login_ocr.model.ocr_single_line
+        mark = merged_selection(self.device.image, read)
+        if mark is None:
+            return False
+        logger.info(f'勾协统计 · 合服选角，核对原区服 {card.server}')
+        switched = False
+        for attempt in range(5):
+            if attempt:
+                mark = merged_selection(self.frame(0.5), read)
+                if mark is None:
+                    continue
+            y = merged_target(self.words(self.merged_ocr), card.server, mark)
+            if y is None:
+                continue
+            if y == mark[1]:
+                self.device.click(640, 623)
+                return True
+            if not switched:
+                self.device.click(158, y)
+                switched = True
+        if mark is not None:
+            self.device.click(45, 58)
+            self.frame(0.8)
+        raise ScanError(f'合服选角未确认原区服 {card.server}，未进入游戏')
 
     def enter_role(self, card):
         self.frame()
@@ -325,6 +381,8 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         self.device.click(card.x, card.y)
         for _ in range(20):
             self.frame()
+            if self.confirm_merged_role(card):
+                return self.wait_role_courtyard(card, merged=True)
             if self.at_login() and not self.appear(self.O_SA_CHECK_SELECT_SVR):
                 break
         else:
@@ -338,16 +396,22 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             actual = server[0] if server else '未识别'
             raise ScanError(f'区服复核失败，预期「{card.server}」，读到「{actual}」，未进入游戏')
         self.device.click(640, 595)
+        self.wait_role_courtyard(card)
+
+    def wait_role_courtyard(self, card, merged=False):
         deadline = monotonic() + 60
         next_click = monotonic() + 4
         taps = 1
         while monotonic() < deadline:
             self.frame(0.45)
+            if not merged and self.confirm_merged_role(card):
+                merged = True
+                continue
             if self.dismiss_overlay():
                 continue
             if self.at_courtyard():
                 return
-            if taps < 3 and monotonic() >= next_click and self.at_login():
+            if not merged and taps < 3 and monotonic() >= next_click and self.at_login():
                 current = self.read_login_server()
                 if current and server_key(current[0]) == server_key(card.server):
                     self.device.click(640, 595)
@@ -433,6 +497,8 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         preferred = None
         try:
             for turn in range(128):
+                if progress.planned and not progress.remaining():
+                    break
                 try:
                     if turn:
                         self.select_account(account)
@@ -451,9 +517,9 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                     continue
                 if target is None:
                     self.close_picker()
-                    if progress.pending and retries < 1:
+                    if progress.remaining() and retries < 1:
                         retries += 1
-                        logger.info(f'勾协统计 {label} · 重新查找未完成区服：{list(progress.pending)}')
+                        logger.info(f'勾协统计 {label} · 重新查找未完成区服：{progress.remaining()}')
                         continue
                     break
                 retries = 0
@@ -509,7 +575,8 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
         incomplete = False
         try:
             self.visited = set()
-            for _ in range(64):
+            self.first_account = None
+            while True:
                 account = self.select_account()
                 if account is None:
                     complete = True
@@ -528,8 +595,6 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                     if not (self.login_dialog() or self.at_courtyard()
                             or self.at_login()):
                         break
-            else:
-                raise ScanError('账号数量超过保护上限')
         except ScanError as error:
             self.report.warnings.append(str(error))
         finally:
