@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_slots, login_server
+from tasks.JadeScan.scan import Report, account_key, account_rows, cards, jade_kind, jade_slots, login_server
 
 
 class JadeScanTest(unittest.TestCase):
@@ -31,7 +31,7 @@ class JadeScanTest(unittest.TestCase):
         for name in methods:
             setattr(task, name, namespace[name].__get__(task))
         task.role_page.side_effect = pages
-        task.count_jade.return_value = 0
+        task.count_jade.return_value = ()
         return task
 
     def test_plan_before_login_and_stop_after_last_server(self):
@@ -72,7 +72,7 @@ class JadeScanTest(unittest.TestCase):
         low = Card('二区', '乙', 572, 533, '低于 30 级', 4)
         top, bottom = [first, low], [low]
         task = self.simulated_task([top, bottom, bottom, bottom, top, top])
-        task.count_jade.side_effect = [None, 0]
+        task.count_jade.side_effect = [None, ()]
         self.assertTrue(task.scan_account('test'))
         self.assertEqual(task.device.swipe.call_args.kwargs['p1'], (680, 305))
         self.assertEqual(task.open_roles.call_count, 2)
@@ -413,7 +413,7 @@ class JadeScanTest(unittest.TestCase):
             report.path = Path(tmp) / 'result.txt'
             for i in range(10):
                 for j in range(2):
-                    report.rows[f'example{i}@163.com', '春之樱', f'角色{j}'] = j
+                    report.rows[f'example{i}@163.com', '春之樱', f'角色{j}'] = ((1, 'normal'),) if j else ()
             report.warnings.append('复核失败')
             report.save('扫描结束')
             output = report.path.read_text(encoding='utf-8')
@@ -421,6 +421,26 @@ class JadeScanTest(unittest.TestCase):
             self.assertIn('10 个角色有勾协，共 10 个', output)
             self.assertNotIn('@163.com', output)
             self.assertIn('复核失败', output)
+            self.assertIn(f'@jade-v1 {report.scan_id}', output)
+            self.assertEqual(output.count('1:normal'), 10)
+            first_id = next(line.split()[2] for line in output.splitlines() if line.startswith('@jade-row '))
+            report.rows['more@163.com', '天籁和音', '角色'] = ((1, 'realworld'), (3, 'unknown'))
+            report.save('扫描中，结果未完整')
+            self.assertIn(f'@jade-row 1 {first_id} 1:normal', report.path.read_text(encoding='utf-8'))
+            self.assertNotEqual(report.scan_id, Report('test').scan_id)
+
+    def test_jade_type_follows_invite_position_and_requires_both_colors(self):
+        import numpy as np
+
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for x, badge, ribbon, expected in (
+            (117, (170, 70, 30), (170, 70, 30), 'normal'),
+            (399, (40, 80, 155), (101, 60, 162), 'realworld'),
+            (681, (40, 80, 155), (170, 70, 30), 'unknown'),
+        ):
+            image[308:337, x+15:x+45] = badge
+            image[404:424, x+68:x+100] = ribbon
+            self.assertEqual(jade_kind(image, (x, 399, 37, 34)), expected)
 
     def test_no_invite_or_platform_action(self):
         tree = ast.parse(Path('tasks/JadeScan/script_task.py').read_text(encoding='utf-8'))

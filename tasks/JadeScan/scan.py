@@ -1,9 +1,11 @@
 """Pure parsing and reporting for the mobile saved-account scan."""
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 import re
 import unicodedata
+from uuid import uuid4
 
 
 def clean(text):
@@ -334,6 +336,27 @@ def jade_slots(matches):
                  and matches(f'I_WQ_COOPERATION_TYPE_JADE_{i}'))
 
 
+def jade_kind(image, invite_roi):
+    """Read the badge and invitation ribbon relative to the matched plus icon."""
+    x, y, _, _ = invite_roi
+    if y < 91 or x < 0 or x + 100 > image.shape[1] or y + 25 > image.shape[0]:
+        return 'unknown'
+
+    def color_fractions(patch):
+        red, green, blue = patch[:, :, :3].astype('int16').transpose(2, 0, 1)
+        warm = (red - blue > 38) & (red - green > 16)
+        cool = (blue - red > 20) & (blue - green > 12)
+        return warm.mean(), cool.mean()
+
+    red_badge, blue_badge = color_fractions(image[y-91:y-62, x+15:x+45])
+    red_ribbon, purple_ribbon = color_fractions(image[y+5:y+25, x+68:x+100])
+    if blue_badge >= .55 and purple_ribbon >= .35:
+        return 'realworld'
+    if red_badge >= .55 and red_ribbon >= .55:
+        return 'normal'
+    return 'unknown'
+
+
 def report_path(preset):
     return Path('log') / 'jade-scan' / (Path(preset).name + '.txt')
 
@@ -343,19 +366,25 @@ class Report:
         self.path = report_path(preset)
         self.rows = {}
         self.warnings = []
+        self.scan_id = uuid4().hex
         self.started = datetime.now().strftime('%Y-%m-%d %H:%M')
 
     def save(self, state):
-        hits = [(key, count) for key, count in self.rows.items() if count]
+        hits = sorted(((key, items) for key, items in self.rows.items() if items),
+                      key=lambda row: -len(row[1]))
         accounts = len({key[0] for key in self.rows})
         lines = [f'{self.started} · {state}',
                  f'已查 {accounts} 个账号、{len(self.rows)} 个角色',
-                 f'{len(hits)} 个角色有勾协，共 {sum(n for _, n in hits)} 个']
-        for (account, server, name), count in sorted(self.rows.items(), key=lambda v: -v[1]):
-            lines.append(f'{count} 个  {masked(account)}  {server} · {name}')
+                 f'{len(hits)} 个角色有勾协，共 {sum(len(items) for _, items in hits)} 个']
+        details = [f'@jade-v1 {self.scan_id}']
+        for index, ((account, server, name), items) in enumerate(hits):
+            lines.append(f'{len(items)} 个  {masked(account)}  {server} · {name}')
+            identity = sha256(f'{self.scan_id}\0{account}\0{server}'.encode()).hexdigest()
+            entries = ','.join(f'{slot}:{kind}' for slot, kind in items)
+            details.append(f'@jade-row {index} {identity} {entries}')
         lines.extend(dict.fromkeys(self.warnings))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix('.tmp')
-        tmp.write_text('\n'.join(lines), encoding='utf-8')
+        tmp.write_text('\n'.join(lines[:3+len(hits)] + details + lines[3+len(hits):]), encoding='utf-8')
         tmp.replace(self.path)
         return lines

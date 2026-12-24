@@ -9,7 +9,7 @@ from tasks.Component.SwitchAccount.login_account import LoginAccount
 from tasks.GameUi.assets import GameUiAssets
 from tasks.Restart.assets import RestartAssets
 from tasks.JadeScan.scan import (Report, ServerProgress, account_rows, badge_level, card_appearance,
-                                 cards, jade_slots, login_server, login_text_frame,
+                                 cards, jade_kind, jade_slots, login_server, login_text_frame,
                                  masked, match_role, merged_selection, merged_target,
                                  resource_bar, row_tops, selected_account_matches,
                                  server_key, wanted_state)
@@ -451,10 +451,12 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
             state = self.panel_state()
             if state == 'ready':
                 slots = jade_slots(lambda name: self.appear(getattr(self, name)))
-                if slots == previous:
+                items = tuple((slot, jade_kind(self.device.image, getattr(self, f'I_WQ_INVITE_{slot}').roi_front))
+                              for slot in slots)
+                if items == previous:
                     self.close_panel()
-                    return len(slots)
-                previous = slots
+                    return items
+                previous = items
             else:
                 previous = None
             if state == 'blank':
@@ -527,7 +529,7 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                 try:
                     self.enter_role(target)
                     stage = 'wanted'
-                    count = self.count_jade()
+                    items = self.count_jade()
                 except ScanError as error:
                     self.save_failure(stage)
                     preferred = None
@@ -538,22 +540,22 @@ class ScriptTask(ObserveOnly, LoginAccount, GameUiAssets, WantedQuestsAssets):
                         raise
                     continue
                 preferred = None
-                if count is None:
+                if items is None:
                     key = server_key(target.server)
                     retry = progress.blank_retry(target)
                     if retry:
                         preferred = target
                         logger.warning(f'勾协统计 {label} {key} · 悬赏空白，重登同角色 {retry}/3')
                         continue
-                    count = 0
+                    items = ()
                     note = f'{label} {key} · 重登 3 次悬赏仍空白，跳过并按 0 个统计'
                     logger.warning(note)
                     self.report.warnings.append(note)
                 # A zero count is a successful scan. Selecting a card or merely
                 # entering the courtyard never completes a server.
                 progress.finish(target)
-                self.report.rows[account, server_key(target.server), target.name] = count
-                logger.info(f'勾协统计 {label} {target.server} {target.name} · {count} 个')
+                self.report.rows[account, server_key(target.server), target.name] = items
+                logger.info(f'勾协统计 {label} {target.server} {target.name} · {len(items)} 个')
                 self.report.save('扫描中，结果未完整')
             else:
                 raise ScanError('本账号角色遍历达到保护上限')
