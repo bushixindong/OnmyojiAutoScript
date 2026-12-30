@@ -13,6 +13,7 @@ from tasks.ActivityShikigami.assets import ActivityShikigamiAssets
 from tasks.ActivityShikigami.config import ActivityShikigami, BATTLE_TYPES
 from tasks.ActivityShikigami.settlement import settlement_random_click
 from tasks.Component.BaseActivity.base_activity import BaseActivity
+from tasks.Component.Login.courtyard import courtyard_header
 from tasks.Component.GeneralBattle.config_general_battle import GeneralBattleConfig
 from tasks.Component.GeneralBattle.general_battle import BattleAction, BattleContext, GeneralBattle
 from tasks.Component.SwitchSoul.switch_soul import SwitchSoul
@@ -58,6 +59,12 @@ class BaseAct(GameUi, GeneralBattle, SwitchSoul, BaseActivity, ActivityShikigami
         return 'ActivityShikigami'
 
     def before_run(self):
+        # 仅扩展式神活动的会话，兼容卷轴收起、探索灯笼位置变化的庭院。
+        main = self.navigator.resolve_page(pages.page_main)
+        main.recognizer = pages.any_of(
+            main.recognizer,
+            pages.all_of(GameUiAssets.I_ACT_LIST_EXPAND, courtyard_header),
+        )
         self.C_SAFE_RANDOM_CLICK_AREA_ACT.reset_click_focuses()
         pages.page_battle_result = self.navigator.resolve_page(pages.page_battle_result)
         pages.page_battle_result.recognizer = pages.any_of(

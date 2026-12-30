@@ -132,12 +132,12 @@
   {
     "itemName": "act_fire_ap",
     "imageName": "climb_act_fire_ap.png",
-    "roiFront": "1129,599,94,50",
-    "roiBack": "1080,530,192,190",
+    "roiFront": "1134,600,83,44",
+    "roiBack": "1040,534,240,172",
     "method": "Template matching",
     "threshold": 0.8,
     "profile": "High",
-    "description": ""
+    "description": "安可合战挑战按钮"
   },
   {
     "itemName": "battle_main_to_records",

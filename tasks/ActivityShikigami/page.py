@@ -6,15 +6,13 @@ from tasks.GameUi.activity_handlers import handle_activity_close
 import time
 
 from module.base.timer import Timer
-from module.exception import GamePageUnknownError
 from module.logger import logger
 from tasks.ActivityShikigami.assets import ActivityShikigamiAssets
-from tasks.Component.RightActivity.assets import RightActivityAssets
 from tasks.GameUi.page import (
     Page,
     all_of,
     any_of,
-    conditional_action,
+    page_act_list,
     page_battle,
     page_battle_prepare,
     page_battle_result,
@@ -25,7 +23,6 @@ from tasks.GameUi.page import (
 from tasks.GlobalGame.assets import GlobalGameAssets
 
 
-ACTIVITY_COLUMN_SWITCH_MAX_TRIES = 8
 ACTIVITY_AUXILIARY_SETTLE_SECONDS = 1.0
 
 
@@ -35,29 +32,16 @@ def _settle_activity_auxiliary(task):
     task.screenshot()
 
 
-def find_activity_entry(task) -> bool:
-    """在庭院右侧栏目中寻找本期式神活动入口。"""
-    switched = 0
-    for _ in range(ACTIVITY_COLUMN_SWITCH_MAX_TRIES):
-        task.screenshot()
-        if not task.appear(task.I_CHECK_MAIN):
-            return False
-        if task.appear(ActivityShikigamiAssets.I_MAIN_GOTO_ACTIVITY):
-            return True
-        if task.appear(RightActivityAssets.I_TOGGLE_BUTTON):
-            _settle_activity_auxiliary(task)
-            if task.appear_then_click(RightActivityAssets.I_TOGGLE_BUTTON, interval=0):
-                switched += 1
+def enter_version_activity(task):
+    """活动总览可能记住了其他标签，先确认联动海报再点前往活动。"""
+    if not task.appear(GameUiAssets.I_CHECK_ACT_LIST):
+        return False
+    if task.appear(ActivityShikigamiAssets.I_VERSION_ACTIVITY_BANNER):
+        return task.appear_then_click(GameUiAssets.I_ACT_LIST_GOTO_ACT, interval=1)
+    if task.appear_then_click(ActivityShikigamiAssets.I_VERSION_ACTIVITY_TAB, interval=2):
+        logger.info('式神活动 · 切换到版本活动')
         time.sleep(0.5)
-
-    task.screenshot()
-    if task.appear(ActivityShikigamiAssets.I_MAIN_GOTO_ACTIVITY):
-        return True
-    logger.warning(
-        f'ActivityShikigami entry not found after switching columns {switched} times '
-        f'({ACTIVITY_COLUMN_SWITCH_MAX_TRIES} checks)'
-    )
-    raise GamePageUnknownError('Cannot find ActivityShikigami entry')
+    return False
 
 
 def handle_activity_reward(task) -> bool:
@@ -74,6 +58,12 @@ def handle_activity_reward(task) -> bool:
 
 # 保留旧导出名，跳过/确定/红叉统一走活动全局附属处理。
 handle_activity_story = handle_activity_close
+
+
+def activity_home_visible(task) -> bool:
+    # 风物志和安可合战分别位于侧栏与场景内，宽屏下两者偏移量不同。
+    return (task.appear(ActivityShikigamiAssets.I_PAGE_CHECK_ACTIVITY)
+            or task.appear(ActivityShikigamiAssets.I_TO_BATTLE_AP))
 
 
 def handle_activity_overlay(task) -> bool:
@@ -97,13 +87,13 @@ def handle_activity_overlay(task) -> bool:
         if handle_activity_close(task):
             continue
 
-        if task.appear(ActivityShikigamiAssets.I_PAGE_CHECK_ACTIVITY):
+        if activity_home_visible(task):
             # 主界面标志可能先于延迟弹窗出现，等待一秒后再确认稳定。
             _settle_activity_auxiliary(task)
             if task.appear(GlobalGameAssets.I_UI_REWARD) or \
                     task.appear(ActivityShikigamiAssets.I_ACTIVITY_GENERAL_CLOSE_RED):
                 continue
-            if task.appear(ActivityShikigamiAssets.I_PAGE_CHECK_ACTIVITY):
+            if activity_home_visible(task):
                 logger.info('ActivityShikigami main page ready')
                 return True
 
@@ -114,15 +104,14 @@ def handle_activity_overlay(task) -> bool:
 
 
 # 活动页面、入口及附属弹窗恢复统一由 GameUi 管理。
-page_act = Page(any_of(ActivityShikigamiAssets.I_PAGE_CHECK_ACTIVITY, GlobalGameAssets.I_UI_REWARD), priority=70, key='page_act', name='page_act', category='activity_shikigami')
+page_act = Page(any_of(activity_home_visible, GlobalGameAssets.I_UI_REWARD), priority=70, key='page_act', name='page_act', category='activity_shikigami')
 page_act.add_enter_success_hooks(handle_activity_overlay)
 page_act.add_enter_failure_hooks(
-    find_activity_entry,
     handle_activity_reward,
     handle_activity_close,
 )
 page_act.connect(page_main, GlobalGameAssets.I_UI_BACK_YELLOW, key='activity->main')
-page_main.connect(page_act, ActivityShikigamiAssets.I_MAIN_GOTO_ACTIVITY, key='main->activity')
+page_act_list.connect(page_act, enter_version_activity, key='activity_list->activity')
 
 # 当期爬塔入口中间层。
 PAGE_ACT_GENERAL_1 = Page(ActivityShikigamiAssets.I_PAGE_CHECK_ACT_GENERAL_1, key='PAGE_ACT_GENERAL_1', name='PAGE_ACT_GENERAL_1', category='activity_shikigami')
@@ -138,7 +127,7 @@ page_climb_main = PAGE_ACT_GENERAL_2
 page_climb_main.connect(page_act, GlobalGameAssets.I_UI_BACK_YELLOW, key='climb_main->activity')
 
 # 当期爬塔四种战斗页面。
-page_climb_ap = Page(all_of(ActivityShikigamiAssets.I_PAGE_CHECK_BATTLE_AP, ActivityShikigamiAssets.I_CLIMB_MODE_AP), key='page_climb_ap', name='page_climb_ap', category='activity_shikigami')
+page_climb_ap = Page(all_of(ActivityShikigamiAssets.I_PAGE_CHECK_BATTLE_AP, ActivityShikigamiAssets.I_ACT_FIRE_AP), key='page_climb_ap', name='page_climb_ap', category='activity_shikigami')
 page_climb_ap.connect(page_act, GlobalGameAssets.I_UI_BACK_YELLOW, key='climb_ap->activity')
 
 page_climb_pass = Page(all_of(ActivityShikigamiAssets.I_PAGE_CHECK_BATTLE_PASS, ActivityShikigamiAssets.I_CLIMB_MODE_PASS), key='page_climb_pass', name='page_climb_pass', category='activity_shikigami')
